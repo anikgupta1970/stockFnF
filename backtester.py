@@ -9,14 +9,15 @@ No lookahead bias on indicator values.
 import numpy as np
 import pandas as pd
 from config import ATR_MULTIPLIER_STOP, ATR_MULTIPLIER_TARGET
-from indicators import add_all_indicators, add_backtest_columns
+from indicators import add_all_indicators, add_backtest_columns, add_relative_strength
 from scorer import score_row
 
 
 def backtest(df: pd.DataFrame, weights: dict,
              buy_threshold: float = 65.0,
              hold_days: int = 5,           # kept for API compatibility, unused
-             max_hold_days: int = 10) -> dict:
+             max_hold_days: int = 10,
+             benchmark_closes: pd.Series = None) -> dict:
     """
     Simulate trades on historical daily OHLCV.
 
@@ -25,7 +26,7 @@ def backtest(df: pd.DataFrame, weights: dict,
     Target : entry + ATR_MULTIPLIER_TARGET × ATR[i]
     Exit   : first of stop hit, target hit, or max_hold_days elapsed
     """
-    df = add_all_indicators(df.copy())
+    df = add_all_indicators(df.copy(), benchmark_closes=benchmark_closes)
     df = add_backtest_columns(df)
     df = df.dropna().reset_index(drop=True)
 
@@ -139,7 +140,8 @@ def _compute_metrics(returns: np.ndarray, avg_days_held: float = 5.0) -> dict:
 def backtest_universe(data: dict, weights: dict,
                       buy_threshold: float = 65.0,
                       hold_days: int = 5,
-                      max_hold_days: int = 10) -> dict:
+                      max_hold_days: int = 10,
+                      benchmark_closes: pd.Series = None) -> dict:
     """
     Run backtest across a dict of {ticker: df}.
     Returns per-ticker metrics + aggregate across all trades.
@@ -152,7 +154,8 @@ def backtest_universe(data: dict, weights: dict,
         result = backtest(df, weights,
                           buy_threshold=buy_threshold,
                           hold_days=hold_days,
-                          max_hold_days=max_hold_days)
+                          max_hold_days=max_hold_days,
+                          benchmark_closes=benchmark_closes)
         per_ticker[ticker] = result
         for t in result.get("trades", []):
             all_returns.append(t["return_pct"] / 100)

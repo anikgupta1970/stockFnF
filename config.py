@@ -90,11 +90,12 @@ DEFAULT_INTERVAL = "1d"
 MIN_ROWS = 60
 
 SCORE_WEIGHTS = {
-    "rsi":    0.25,
-    "macd":   0.25,
-    "bb":     0.20,
-    "ma":     0.20,
-    "volume": 0.10,
+    "rsi":    0.12,  # mean-reversion only; regime split keeps it from corrupting trend picks
+    "macd":   0.18,  # momentum
+    "bb":     0.10,  # context for RSI
+    "ma":     0.18,  # trend direction
+    "volume": 0.10,  # confirmation
+    "rs":     0.32,  # relative strength vs NIFTY — most empirically forward-predictive
 }
 
 # ── Swing / short-term mode (buy & sell within 1-5 days) ─────────────────────

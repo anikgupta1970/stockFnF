@@ -40,21 +40,26 @@ def get_current_regime(df: pd.DataFrame) -> str:
     return str(df["regime"].iloc[-1])
 
 
-# Weight multipliers per regime — applied then renormalised to sum=1
+# Weight multipliers per regime — applied then renormalised to sum=1.
+# Aggressive split: nearly zero weight for signals that don't work in this regime.
+# Trending: MACD+MA are predictive. RSI/BB oversold in a downtrend = falling knife.
+# Ranging:  RSI+BB mean-reversion works. MACD/MA whipsaw in a sideways market.
 _MULTIPLIERS = {
     "trending": {
-        # Trend-following signals get boosted
-        "macd": 1.40, "ma": 1.30,
-        "rsi":  0.70, "bb": 0.70,
-        "volume": 1.0, "stoch": 0.80,
+        "macd": 2.2, "ma": 2.0,
+        "rsi":  0.3, "bb": 0.2,
+        "volume": 1.0, "stoch": 0.6,
+        "rs": 1.8,
     },
     "ranging": {
-        # Mean-reversion signals get boosted
-        "rsi":  1.40, "bb": 1.30,
-        "macd": 0.70, "ma": 0.70,
-        "volume": 1.0, "stoch": 1.20,
+        "rsi":  2.2, "bb": 2.0,
+        "macd": 0.3, "ma": 0.2,
+        "volume": 1.0, "stoch": 1.4,
+        "rs": 0.8,
     },
-    "neutral": {},  # no adjustment
+    "neutral": {
+        "rs": 1.3,  # RS still informative when regime is ambiguous
+    },
 }
 
 

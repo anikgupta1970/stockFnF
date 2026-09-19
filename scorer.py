@@ -104,6 +104,31 @@ def _volume_score_scalar(vol_ratio: float, price_change: float) -> float:
     return score
 
 
+def _rs_score(rs_20d: float, rs_5d: float = np.nan) -> tuple:
+    """
+    Score relative strength vs NIFTY.
+    rs_20d = stock 20-day return minus NIFTY 20-day return (percentage points).
+    Positive = outperforming NIFTY.
+    """
+    if np.isnan(rs_20d):
+        return 50.0, "RS: N/A (no benchmark)"
+    score = float(np.interp(rs_20d,
+                            [-15, -5, -2,  0,  2,  5,  15],
+                            [  5, 15, 35, 55, 70, 85, 100]))
+    if not np.isnan(rs_5d):
+        nudge = float(np.interp(rs_5d, [-10, -3, 0, 3, 10], [-8, -4, 0, 4, 8]))
+        score = float(np.clip(score + nudge, 0, 100))
+    if rs_20d > 3:
+        label = f"RS +{rs_20d:.1f}% vs NIFTY (outperforming)"
+    elif rs_20d > 0:
+        label = f"RS +{rs_20d:.1f}% vs NIFTY"
+    elif rs_20d > -3:
+        label = f"RS {rs_20d:.1f}% vs NIFTY"
+    else:
+        label = f"RS {rs_20d:.1f}% vs NIFTY (underperforming ⚠)"
+    return score, label
+
+
 def _stoch_score(stoch_k: float, stoch_d: float) -> tuple:
     if np.isnan(stoch_k) or np.isnan(stoch_d):
         return 50.0, "Stoch: N/A"
@@ -112,11 +137,11 @@ def _stoch_score(stoch_k: float, stoch_d: float) -> tuple:
                             [90, 80, 55, 45, 20, 10]))
     bull = stoch_k > stoch_d
     if stoch_k < 20:
-        label = f"Stoch={stoch_k:.0f} (oversold{' + bullish cross' if bull else ''})"
+        label = f"Stoch {stoch_k:.0f} OS{' ↑' if bull else ''}"
     elif stoch_k > 80:
-        label = f"Stoch={stoch_k:.0f} (overbought{' + bearish cross' if not bull else ''})"
+        label = f"Stoch {stoch_k:.0f} OB{' ↓' if not bull else ''}"
     else:
-        label = f"Stoch={stoch_k:.0f} ({'bullish' if bull else 'bearish'} cross)"
+        label = f"Stoch {stoch_k:.0f} {'↑' if bull else '↓'}"
     return score, label
 
 
@@ -152,35 +177,64 @@ def score_row(row: pd.Series, weights: dict) -> float:
         float(row.get("price_change_pct", float("nan"))),
     )
 
-    sub = {"rsi": rsi_s, "macd": macd_s, "bb": bb_s, "ma": ma_s, "volume": vol_s}
+    rs_20d = float(row.get("rs_20d", float("nan")))
+    rs_5d  = float(row.get("rs_5d",  float("nan")))
+    if not np.isnan(rs_20d):
+        rs_s = float(np.interp(rs_20d, [-15, -5, -2, 0, 2, 5, 15],
+                                       [  5, 15, 35, 55, 70, 85, 100]))
+        if not np.isnan(rs_5d):
+            nudge = float(np.interp(rs_5d, [-10, -3, 0, 3, 10], [-8, -4, 0, 4, 8]))
+            rs_s  = float(np.clip(rs_s + nudge, 0, 100))
+    else:
+        rs_s = 50.0  # neutral when no benchmark data available
+
+    sub = {"rsi": rsi_s, "macd": macd_s, "bb": bb_s, "ma": ma_s, "volume": vol_s,
+           "rs": rs_s}
     return sum(sub[k] * weights.get(k, 0) for k in sub if k in weights)
 
 
 # ── ATR-based trade levels (shared by both modes) ─────────────────────────────
 
-# Target ATR multiplier varies by regime — stop stays fixed at ATR_MULTIPLIER_STOP
+# ATR fallback multipliers when no resistance level is found
 _TARGET_BY_REGIME = {
-    "trending": 3.5,   # R:R = 3.5/1.5 = 2.33  — trend has more room to run
-    "neutral":  2.5,   # R:R = 2.5/1.5 = 1.67  — default
-    "ranging":  2.0,   # R:R = 2.0/1.5 = 1.33  — tighter, mean-reversion
+    "trending": 3.5,
+    "neutral":  2.5,
+    "ranging":  2.0,
 }
+
+
+def _nearest_resistance(df: pd.DataFrame, close: float,
+                        max_pct_away: float = 10.0):
+    """
+    Return the nearest confirmed swing high above `close` within max_pct_away %.
+    Falls back to None if no resistance found.
+    """
+    if "swing_high" not in df.columns:
+        return None
+    ceiling = close * (1 + max_pct_away / 100)
+    highs = df.loc[df["swing_high"], "High"]
+    candidates = highs[(highs > close) & (highs <= ceiling)]
+    return float(candidates.min()) if not candidates.empty else None
 
 
 def _trade_levels(close: float, atr: float,
                   stop_mult: float = ATR_MULTIPLIER_STOP,
                   target_mult: float = ATR_MULTIPLIER_TARGET,
-                  regime: str = "neutral") -> dict:
+                  regime: str = "neutral",
+                  resistance: float = None) -> dict:
     if np.isnan(atr) or atr <= 0 or np.isnan(close) or close <= 0:
         nan = float("nan")
         return {"entry": close, "stop": nan, "target": nan,
                 "risk_pct": nan, "reward_pct": nan, "rr_ratio": nan}
 
-    # Stop: always 1.5 × ATR — risk% varies naturally per stock's volatility
     stop = close - stop_mult * atr
 
-    # Target: multiplier depends on regime
-    effective_target_mult = _TARGET_BY_REGIME.get(regime, target_mult)
-    target = close + effective_target_mult * atr
+    # Use real resistance only if it gives R:R >= 1.0, else fall back to ATR multiple
+    if resistance and resistance > close and (resistance - close) >= (close - stop):
+        target = resistance
+    else:
+        effective_target_mult = _TARGET_BY_REGIME.get(regime, target_mult)
+        target = close + effective_target_mult * atr
 
     risk   = (close - stop)   / close * 100
     reward = (target - close) / close * 100
@@ -200,7 +254,8 @@ def _trade_levels(close: float, atr: float,
 
 def score_stock(df: pd.DataFrame, weights: dict = None,
                 use_regime: bool = False,
-                fund_info: dict = None) -> dict:
+                fund_info: dict = None,
+                news_info: dict = None) -> dict:
     """
     Score for general/positional mode.
     Optional: regime-aware weight adjustment, fundamental blend.
@@ -229,31 +284,77 @@ def score_stock(df: pd.DataFrame, weights: dict = None,
     ma_s,   ma_lbl   = _ma_score(df)
     vol_s,  vol_lbl  = _volume_score(last.get("vol_ratio", np.nan),
                                      last.get("price_change_pct", np.nan))
+    rs_s,   rs_lbl   = _rs_score(last.get("rs_20d", np.nan),
+                                  last.get("rs_5d",  np.nan))
 
     sub_scores = {"rsi": rsi_s, "macd": macd_s, "bb": bb_s,
-                  "ma": ma_s, "volume": vol_s}
+                  "ma": ma_s, "volume": vol_s, "rs": rs_s}
     labels     = {"rsi": rsi_lbl, "macd": macd_lbl, "bb": bb_lbl,
-                  "ma": ma_lbl, "volume": vol_lbl}
+                  "ma": ma_lbl, "volume": vol_lbl, "rs": rs_lbl}
 
-    # Optional fundamental blend (20% weight, technical scaled to 80%)
+    # ── Falling knife guard ───────────────────────────────────────────────────
+    # RSI oversold and near-lower-BB are mean-reversion signals — they only
+    # work when there is a floor. If the 50-day MA is declining AND price is
+    # below it, the stock is in a confirmed downtrend; pull both signals toward
+    # neutral (50) by 35% so they stop masquerading as buy setups.
+    if "ma_long" in df.columns and len(df) >= 15:
+        ma50_now  = float(df["ma_long"].iloc[-1])
+        ma50_old  = float(df["ma_long"].iloc[-11])   # ~10 trading days back
+        close_val = float(last.get("Close", float("nan")))
+        if (not np.isnan(ma50_now) and not np.isnan(ma50_old)
+                and ma50_now < ma50_old          # MA50 is falling
+                and close_val < ma50_now):       # price is below it
+            PENALTY = 0.65   # pull extreme scores 35% closer to neutral
+            sub_scores["rsi"] = 50 + (sub_scores["rsi"] - 50) * PENALTY
+            sub_scores["bb"]  = 50 + (sub_scores["bb"]  - 50) * PENALTY
+            labels["rsi"] = labels["rsi"] + " ⚠ MA50 declining"
+
+    # Optional blending: fundamentals (20%) and/or news sentiment (10%)
+    # Technical weight is scaled down accordingly so all weights sum to 1.
     fund_score, fund_lbl = None, None
+    news_score_val = None
+
+    tech_scale = 1.0
+    if fund_info:
+        tech_scale -= 0.20
+    if news_info:
+        tech_scale -= 0.10
+
+    if tech_scale < 1.0:
+        weights = {k: v * tech_scale for k, v in weights.items()}
+
     if fund_info:
         from fundamentals import score_fundamentals
         fund_score, fund_lbl = score_fundamentals(fund_info)
-        weights = {k: v * 0.80 for k, v in weights.items()}
+
+    if news_info and news_info.get("score") is not None:
+        news_score_val = news_info["score"]
 
     composite = sum(sub_scores[k] * weights.get(k, 0) for k in sub_scores)
     if fund_score is not None:
         composite += fund_score * 0.20
+    if news_score_val is not None:
+        composite += news_score_val * 0.10
 
     ranked    = sorted(sub_scores.items(), key=lambda x: abs(x[1] - 50), reverse=True)
     reasoning = [labels[k] for k, _ in ranked[:2]]
     if fund_lbl and fund_score is not None and abs(fund_score - 50) > 10:
         reasoning = [reasoning[0], fund_lbl] if reasoning else [fund_lbl]
+    if news_score_val is not None and abs(news_score_val - 50) > 10:
+        reasoning.append(news_info.get("label", ""))
 
     close = last.get("Close", float("nan"))
     atr   = last.get("atr",   float("nan"))
-    levels = _trade_levels(float(close), float(atr), regime=current_regime)
+
+    # Target priority: HVN (volume profile) → swing high → ATR fallback
+    # min_target ensures HVN gives at least R:R = 1.0
+    from indicators import nearest_hvn_above
+    _stop       = float(close) - ATR_MULTIPLIER_STOP * float(atr)
+    _min_target = float(close) + (float(close) - _stop)
+    resistance  = (nearest_hvn_above(df, float(close), min_target=_min_target) or
+                   _nearest_resistance(df, float(close)))
+    levels = _trade_levels(float(close), float(atr),
+                           regime=current_regime, resistance=resistance)
 
     return {
         "score":       round(composite, 1),
@@ -264,21 +365,25 @@ def score_stock(df: pd.DataFrame, weights: dict = None,
             max(last.get("bb_upper", 1) - last.get("bb_lower", 0), 1e-9), 2),
         "ma_cross":    "Golden" if last.get("ma_short", 0) > last.get("ma_long", 0) else "Death",
         "vol_ratio":   round(last.get("vol_ratio", float("nan")), 2),
+        "rs_20d":      round(last.get("rs_20d", float("nan")), 1),
         "regime":      current_regime,
         "fund_score":  fund_score,
+        "news_score":  news_score_val,
         "sub_scores":  sub_scores,
         "reasoning":   reasoning,
         "close":       round(float(close), 2),
+        "atr":         round(float(atr), 4),
+        "resistance":  round(resistance, 2) if resistance else None,
         **levels,
     }
 
 
 # ── Swing scorer (hourly candles) ─────────────────────────────────────────────
 
-def score_stock_swing(df: pd.DataFrame) -> dict:
+def score_stock_swing(df: pd.DataFrame, news_info: dict = None) -> dict:
     """Score for intraday/swing mode. Includes entry/stop/target."""
     last    = df.iloc[-1]
-    weights = SWING_WEIGHTS
+    weights = dict(SWING_WEIGHTS)  # copy so we can scale in place
 
     rsi_s,   rsi_lbl   = _rsi_score(last.get("rsi", np.nan))
     macd_s,  macd_lbl  = _macd_score(last.get("macd", np.nan),
@@ -298,9 +403,20 @@ def score_stock_swing(df: pd.DataFrame) -> dict:
     labels     = {"rsi": rsi_lbl, "macd": macd_lbl, "bb": bb_lbl,
                   "ma": ma_lbl, "volume": vol_lbl, "stoch": stoch_lbl}
 
+    # Optional news blend (10%): scale technical weights down to 90%
+    news_score_val = None
+    if news_info and news_info.get("score") is not None:
+        news_score_val = news_info["score"]
+        weights = {k: v * 0.90 for k, v in weights.items()}
+
     composite = sum(sub_scores[k] * weights.get(k, 0) for k in sub_scores)
+    if news_score_val is not None:
+        composite += news_score_val * 0.10
+
     ranked    = sorted(sub_scores.items(), key=lambda x: abs(x[1] - 50), reverse=True)
     reasoning = [labels[k] for k, _ in ranked[:2]]
+    if news_score_val is not None and abs(news_score_val - 50) > 10:
+        reasoning.append(news_info.get("label", ""))
 
     close = float(last.get("Close", float("nan")))
     atr   = float(last.get("atr",   float("nan")))
@@ -317,8 +433,10 @@ def score_stock_swing(df: pd.DataFrame) -> dict:
         "ma_cross":     "Golden" if last.get("ma_short", 0) > last.get("ma_long", 0) else "Death",
         "vol_ratio":    round(last.get("vol_ratio", float("nan")), 2),
         "above_vwap":   above_vwap,
+        "news_score":   news_score_val,
         "sub_scores":   sub_scores,
         "reasoning":    reasoning,
+        "atr":          round(atr, 4),
         **levels,
     }
 

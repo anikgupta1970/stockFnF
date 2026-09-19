@@ -62,14 +62,109 @@ def add_atr(df: pd.DataFrame, window: int = 14) -> pd.DataFrame:
     return df
 
 
-def add_all_indicators(df: pd.DataFrame) -> pd.DataFrame:
+def add_swing_levels(df: pd.DataFrame, window: int = 5) -> pd.DataFrame:
+    """
+    Mark confirmed swing highs and lows.
+    A swing high at index i: High[i] is the highest in [i-window .. i+window].
+    Only marks candles with at least `window` bars on both sides (confirmed).
+    """
+    df = df.copy()
+    highs = df["High"].values
+    lows  = df["Low"].values
+    n     = len(highs)
+    swing_high = np.zeros(n, dtype=bool)
+    swing_low  = np.zeros(n, dtype=bool)
+    for i in range(window, n - window):
+        if highs[i] == max(highs[i - window: i + window + 1]):
+            swing_high[i] = True
+        if lows[i] == min(lows[i - window: i + window + 1]):
+            swing_low[i] = True
+    df["swing_high"] = swing_high
+    df["swing_low"]  = swing_low
+    return df
+
+
+def volume_profile(df: pd.DataFrame, bins: int = 100) -> tuple:
+    """
+    Build a volume profile from OHLCV data.
+    Distributes each candle's volume uniformly across its High-Low range.
+    Returns (bin_centers, vol_at_price) as numpy arrays.
+    """
+    price_min = df["Low"].min()
+    price_max = df["High"].max()
+    if price_min == price_max:
+        return np.array([price_min]), np.array([df["Volume"].sum()])
+
+    bin_edges   = np.linspace(price_min, price_max, bins + 1)
+    bin_centers = (bin_edges[:-1] + bin_edges[1:]) / 2
+    vol_profile = np.zeros(bins)
+
+    lows  = df["Low"].values
+    highs = df["High"].values
+    vols  = df["Volume"].values
+
+    for i in range(len(df)):
+        lo_idx = max(0, np.searchsorted(bin_edges, lows[i],  side="left")  - 1)
+        hi_idx = min(bins, np.searchsorted(bin_edges, highs[i], side="right"))
+        n = hi_idx - lo_idx
+        if n > 0:
+            vol_profile[lo_idx:hi_idx] += vols[i] / n
+
+    return bin_centers, vol_profile
+
+
+def nearest_hvn_above(df: pd.DataFrame, close: float, min_target: float = None,
+                      lookback: int = 60, bins: int = 100,
+                      max_pct: float = 12.0) -> float:
+    """
+    Find the nearest High Volume Node (HVN) above `min_target` (defaults to close).
+    HVNs are price levels where traded volume was significantly above average —
+    institutions accumulate/distribute at these levels, making them strong targets.
+    Pass min_target = close + risk to get only HVNs that satisfy R:R >= 1.0.
+    Returns the nearest qualifying HVN price, or None if not found.
+    """
+    prices, vols = volume_profile(df.tail(lookback), bins)
+
+    threshold  = vols.mean() + 0.5 * vols.std()
+    floor      = min_target if min_target is not None else close
+    max_price  = close * (1 + max_pct / 100)
+
+    mask       = (vols >= threshold) & (prices > floor) & (prices <= max_price)
+    candidates = prices[mask]
+
+    return float(candidates.min()) if len(candidates) > 0 else None
+
+
+def add_relative_strength(df: pd.DataFrame, benchmark_closes: pd.Series,
+                          windows: list = None) -> pd.DataFrame:
+    """
+    Adds rs_Nd columns: stock return minus benchmark return over N trading days.
+    Positive = stock outperforming benchmark (e.g. NIFTY).
+    benchmark_closes must have a DatetimeIndex compatible with df.index.
+    """
+    if windows is None:
+        windows = [5, 10, 20]
+    df = df.copy()
+    aligned = benchmark_closes.reindex(df.index, method="ffill")
+    for w in windows:
+        stock_ret = df["Close"].pct_change(w) * 100
+        bench_ret = aligned.pct_change(w) * 100
+        df[f"rs_{w}d"] = (stock_ret - bench_ret).round(2)
+    return df
+
+
+def add_all_indicators(df: pd.DataFrame,
+                       benchmark_closes: pd.Series = None) -> pd.DataFrame:
     """Standard daily indicators for positional analysis."""
     df = add_rsi(df)
     df = add_macd(df)
     df = add_bollinger_bands(df)
     df = add_moving_averages(df)
     df = add_volume_trend(df)
-    df = add_atr(df)          # needed for stop/target in general mode too
+    df = add_atr(df)
+    df = add_swing_levels(df)
+    if benchmark_closes is not None:
+        df = add_relative_strength(df, benchmark_closes)
     return df
 
 
@@ -116,7 +211,11 @@ def add_stochastic(df: pd.DataFrame, window: int = 14,
 def add_vwap(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     typical = (df["High"] + df["Low"] + df["Close"]) / 3
-    df["vwap"] = (typical * df["Volume"]).cumsum() / df["Volume"].cumsum()
+    date_key = df.index.normalize()
+    df["vwap"] = (
+        (typical * df["Volume"]).groupby(date_key).cumsum()
+        / df["Volume"].groupby(date_key).cumsum()
+    )
     return df
 
 

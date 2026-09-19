@@ -10,14 +10,29 @@ import time
 import pickle
 import random
 import datetime
+import requests
 import yfinance as yf
 import pandas as pd
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from config import MIN_ROWS
 
-CACHE_DIR            = os.path.expanduser("~/.stocks_cache/data")
-DATA_CACHE_TTL_HOURS = 4    # intraday data refreshes every 4 hours
-MAX_RETRIES          = 3
+_NSE_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
+    "Accept": "*/*",
+    "Referer": "https://www.nseindia.com/",
+}
+
+
+def _nse_session() -> requests.Session:
+    """Return a requests Session pre-seeded with NSE cookies."""
+    s = requests.Session()
+    s.get("https://www.nseindia.com", headers=_NSE_HEADERS, timeout=10)
+    return s
+
+CACHE_DIR                   = os.path.expanduser("~/.stocks_cache/data")
+DAILY_CACHE_TTL_HOURS       = 24   # daily candles — refresh once per day
+INTRADAY_CACHE_TTL_HOURS    = 4    # intraday candles — refresh every 4 hours
+MAX_RETRIES                 = 3
 
 # Period string → approximate calendar days
 _PERIOD_DAYS = {
@@ -40,7 +55,8 @@ def _load_cache(ticker: str, period: str, interval: str):
     if not os.path.exists(path):
         return None
     age_hours = (time.time() - os.path.getmtime(path)) / 3600
-    if age_hours > DATA_CACHE_TTL_HOURS:
+    ttl = DAILY_CACHE_TTL_HOURS if interval == "1d" else INTRADAY_CACHE_TTL_HOURS
+    if age_hours > ttl:
         return None
     try:
         with open(path, "rb") as f:
@@ -173,3 +189,90 @@ def fetch_all(tickers: list, period: str, interval: str,
                 progress_callback(ticker, not df.empty)
 
     return results, errors
+
+
+def fetch_live_ltps(tickers: list, max_workers: int = 10) -> dict:
+    """
+    Fetch live LTP for each ticker from NSE equity quote API.
+    Returns {ticker: ltp_float} for tickers where fetch succeeded.
+    Tickers should be in .NS format (e.g. 'RELIANCE.NS'); .NS/.BO suffix is stripped.
+    """
+    session = _nse_session()
+
+    def _ltp(ticker):
+        symbol = ticker.replace(".NS", "").replace(".BO", "")
+        try:
+            resp = session.get(
+                f"https://www.nseindia.com/api/quote-equity?symbol={symbol}",
+                headers=_NSE_HEADERS, timeout=8,
+            )
+            price = resp.json()["priceInfo"]["lastPrice"]
+            return ticker, float(price)
+        except Exception:
+            return ticker, None
+
+    ltps = {}
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        for ticker, price in executor.map(_ltp, tickers):
+            if price is not None:
+                ltps[ticker] = price
+    return ltps
+
+
+def fetch_todays_candles(tickers: list, max_workers: int = 10) -> dict:
+    """
+    Fetch today's live OHLCV candle for each ticker from NSE.
+    Returns {ticker: {"Open": x, "High": x, "Low": x, "Close": x, "Volume": x}}.
+    Used to append a live candle to historical daily data so indicators reflect
+    today's intraday price action, not just yesterday's close.
+    """
+    try:
+        session = _nse_session()
+    except Exception:
+        return {}
+
+    def _candle(ticker):
+        symbol = ticker.replace(".NS", "").replace(".BO", "")
+        try:
+            # First call: OHLC + last price
+            r1 = session.get(
+                f"https://www.nseindia.com/api/quote-equity?symbol={symbol}",
+                headers=_NSE_HEADERS, timeout=8,
+            ).json()
+            pi = r1["priceInfo"]
+            ild = pi["intraDayHighLow"]
+            open_  = float(pi["open"])
+            high   = float(ild["max"])
+            low    = float(ild["min"])
+            close  = float(pi["lastPrice"])
+
+            # Second call: volume
+            r2 = session.get(
+                f"https://www.nseindia.com/api/quote-equity?symbol={symbol}&section=trade_info",
+                headers=_NSE_HEADERS, timeout=8,
+            ).json()
+            volume = int(r2["securityWiseDP"]["quantityTraded"])
+
+            return ticker, {"Open": open_, "High": high, "Low": low,
+                            "Close": close, "Volume": volume}
+        except Exception:
+            return ticker, None
+
+    candles = {}
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        for ticker, candle in executor.map(_candle, tickers):
+            if candle is not None:
+                candles[ticker] = candle
+    return candles
+
+
+def append_todays_candle(df: pd.DataFrame, candle: dict) -> pd.DataFrame:
+    """
+    Append (or replace) today's live candle in a daily OHLCV DataFrame.
+    Ensures indicators computed on this df reflect today's intraday move.
+    """
+    today = pd.Timestamp(datetime.date.today()).tz_localize(df.index.tz)
+    row   = pd.DataFrame([candle], index=[today])
+    # Drop any existing row for today (partial candle from yfinance) then append
+    df = df[df.index.normalize() != today.normalize()]
+    return pd.concat([df, row]).sort_index()

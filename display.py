@@ -5,7 +5,7 @@ from rich.text import Text
 from rich import box
 from collections import Counter
 
-console = Console(width=180)
+console = Console()
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -48,11 +48,12 @@ def _rsi_cell(rsi_val: float) -> str:
 # ── General (positional) table ─────────────────────────────────────────────────
 
 def render_table(results: list, top_n: int, sector_map: dict,
-                 show_regime: bool = False) -> None:
+                 show_regime: bool = False, date=None) -> None:
     shown = results[:top_n]
 
+    title_suffix = f" — [bold yellow]{date}[/bold yellow]" if date else ""
     table = Table(
-        title=f"[bold cyan]NSE Stock Analysis — {top_n} Stocks by Buy Probability[/bold cyan]",
+        title=f"[bold cyan]NSE Stock Analysis — {top_n} Stocks by Buy Probability{title_suffix}[/bold cyan]",
         box=box.SIMPLE_HEAVY, show_lines=False,
         header_style="bold white on dark_blue", expand=False,
     )
@@ -61,17 +62,17 @@ def render_table(results: list, top_n: int, sector_map: dict,
     table.add_column("Ticker",   style="bold",     width=12, no_wrap=True)
     table.add_column("Sector",                     width=14, no_wrap=True)
     table.add_column("Score",                      width=14, no_wrap=True)
+    table.add_column("Day Low ₹", justify="right",  width=10, no_wrap=True)
     table.add_column("Entry ₹",  justify="right",  width=9,  no_wrap=True)
     table.add_column("Stop ₹",   justify="right",  width=9,  no_wrap=True)
     table.add_column("Target ₹", justify="right",  width=10, no_wrap=True)
-    table.add_column("Risk %",   justify="center", width=7,  no_wrap=True)
     table.add_column("R:R",      justify="center", width=5,  no_wrap=True)
     if show_regime:
         table.add_column("Regime", justify="center", width=10, no_wrap=True)
     table.add_column("RSI",      justify="center", width=5,  no_wrap=True)
     table.add_column("MACD",     justify="center", width=7,  no_wrap=True)
     table.add_column("MA",       justify="center", width=7,  no_wrap=True)
-    table.add_column("Vol×",     justify="center", width=5,  no_wrap=True)
+    table.add_column("RS vs N",  justify="center", width=8,  no_wrap=True)
     table.add_column("Key Signals")
 
     for i, row in enumerate(shown, 1):
@@ -91,23 +92,33 @@ def render_table(results: list, top_n: int, sector_map: dict,
             from regime import regime_label
             extra.append(regime_label(row.get("regime", "neutral")))
 
-        vol = row.get("vol_ratio", float("nan"))
+        rs_val = row.get("rs_20d", float("nan"))
+        if rs_val != rs_val:  # nan
+            rs_display = "—"
+        elif rs_val > 2:
+            rs_display = f"[bold green]+{rs_val:.1f}%[/bold green]"
+        elif rs_val > 0:
+            rs_display = f"[green]+{rs_val:.1f}%[/green]"
+        elif rs_val > -2:
+            rs_display = f"[yellow]{rs_val:.1f}%[/yellow]"
+        else:
+            rs_display = f"[red]{rs_val:.1f}%[/red]"
 
         table.add_row(
             str(i),
             ticker.replace(".NS", ""),
             sector_map.get(ticker, "—"),
             score_text,
+            f"[yellow]{_fmt_price(row.get('day_low'))}[/yellow]",
             _fmt_price(row.get("entry")),
             f"[red]{_fmt_price(row.get('stop'))}[/red]",
             f"[green]{_fmt_price(row.get('target'))}[/green]",
-            _fmt_pct(row.get("risk_pct")),
             rr_str,
             *extra,
             _rsi_cell(row["rsi"]),
             "[green]Bull ▲[/green]" if row["macd_bullish"] else "[red]Bear ▼[/red]",
             "[green]Gold[/green]" if row["ma_cross"] == "Golden" else "[red]Death[/red]",
-            f"{vol:.1f}" if vol == vol else "—",
+            rs_display,
             " | ".join(row.get("reasoning", [])),
         )
 
@@ -149,11 +160,12 @@ def render_summary(results: list, sector_map: dict, errors: list) -> None:
 
 # ── Swing (intraday) table ────────────────────────────────────────────────────
 
-def render_swing_table(results: list, top_n: int, sector_map: dict) -> None:
+def render_swing_table(results: list, top_n: int, sector_map: dict, date=None) -> None:
     shown = results[:top_n]
 
+    title_suffix = f" — [bold yellow]{date}[/bold yellow]" if date else ""
     table = Table(
-        title=f"[bold cyan]NSE Swing Analysis — Top {top_n} Picks (1h candles)[/bold cyan]",
+        title=f"[bold cyan]NSE Swing Analysis — Top {top_n} Picks (1h candles){title_suffix}[/bold cyan]",
         box=box.SIMPLE_HEAVY, show_lines=False,
         header_style="bold white on dark_blue", expand=False,
     )
@@ -162,10 +174,10 @@ def render_swing_table(results: list, top_n: int, sector_map: dict) -> None:
     table.add_column("Ticker",    style="bold",     width=12, no_wrap=True)
     table.add_column("Sector",                      width=14, no_wrap=True)
     table.add_column("Score",                       width=14, no_wrap=True)
+    table.add_column("Day Low ₹",  justify="right",  width=10, no_wrap=True)
     table.add_column("Entry ₹",   justify="right",  width=9,  no_wrap=True)
     table.add_column("Stop ₹",    justify="right",  width=9,  no_wrap=True)
     table.add_column("Target ₹",  justify="right",  width=10, no_wrap=True)
-    table.add_column("Risk %",    justify="center", width=7,  no_wrap=True)
     table.add_column("R:R",       justify="center", width=5,  no_wrap=True)
     table.add_column("RSI",       justify="center", width=5,  no_wrap=True)
     table.add_column("Stoch",     justify="center", width=6,  no_wrap=True)
@@ -201,10 +213,10 @@ def render_swing_table(results: list, top_n: int, sector_map: dict) -> None:
             row["ticker"].replace(".NS", ""),
             sector_map.get(row["ticker"], "—"),
             score_text,
+            f"[yellow]{_fmt_price(row.get('day_low'))}[/yellow]",
             _fmt_price(row.get("entry")),
             f"[red]{_fmt_price(row.get('stop'))}[/red]",
             f"[green]{_fmt_price(row.get('target'))}[/green]",
-            _fmt_pct(row.get("risk_pct")),
             f"{rr:.1f}" if rr == rr else "—",
             _rsi_cell(row["rsi"]),
             stoch_cell,
@@ -347,7 +359,7 @@ def render_optimizer(opt_result: dict, base_weights: dict) -> None:
         "",
         "[bold]Recommended weights (avg across all windows):[/bold]",
     ]
-    keys = ["rsi", "macd", "bb", "ma", "volume"]
+    keys = ["rsi", "macd", "bb", "ma", "volume", "rs"]
     for k in keys:
         base_v = base_weights.get(k, 0)
         rec_v  = rec_weights.get(k, 0)
@@ -377,7 +389,7 @@ def render_optimizer(opt_result: dict, base_weights: dict) -> None:
     table.add_column("Win %",    justify="center", width=8)
     table.add_column("Avg Ret %", justify="center", width=10)
     table.add_column("Trades",   justify="center", width=7)
-    table.add_column("Opt Weights (rsi/macd/bb/ma/vol)", width=40)
+    table.add_column("Opt Weights (rsi/macd/bb/ma/vol/rs)", width=46)
 
     for w in windows:
         oos_sh   = w.get("oos_sharpe", 0)
