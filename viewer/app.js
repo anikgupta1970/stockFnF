@@ -1,4 +1,4 @@
-/* Kalysta Markets — static market-data viewer. Data: data/*.json, built by build_viewer.py. */
+/* Kalysta Pulse — static market-data viewer. Data: data/*.json, built by build_viewer.py. */
 'use strict';
 
 // ── State ─────────────────────────────────────────────────────────────────────
@@ -486,7 +486,7 @@ VIEWS.screener = async (arg) => {
       .concat(filtered().map(r => [r.code, r.name, ...cols.slice(1).map(c => r[c.k])].map(x => `"${String(x ?? '').replace(/"/g, '""')}"`).join(',')));
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
-    a.download = `kalysta-screener-${S.mkt}-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+    a.download = `kalysta-pulse-${S.mkt}-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
   };
   draw();
   VIEWS.screener.refresh = draw;

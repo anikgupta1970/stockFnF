@@ -1,4 +1,4 @@
-name: Publish Kalysta market viewer to www.kalysta.in
+name: Publish Kalysta Pulse to www.kalysta.in
 
 on:
   schedule:
