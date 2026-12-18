@@ -342,16 +342,48 @@ def nse_ipos():
 
 # ── Market holidays ───────────────────────────────────────────────────────────
 
-# NASDAQ full-day closures (NYSE/NASDAQ calendar). Extend each year.
-US_HOLIDAYS = {
-    "2026-01-01": "New Year's Day", "2026-01-19": "Martin Luther King Jr. Day", "2026-02-16": "Presidents' Day",
-    "2026-04-03": "Good Friday", "2026-05-25": "Memorial Day", "2026-06-19": "Juneteenth",
-    "2026-07-03": "Independence Day (observed)", "2026-09-07": "Labor Day", "2026-11-26": "Thanksgiving",
-    "2026-12-25": "Christmas", "2027-01-01": "New Year's Day", "2027-01-18": "Martin Luther King Jr. Day",
-    "2027-02-15": "Presidents' Day", "2027-03-26": "Good Friday", "2027-05-31": "Memorial Day",
-    "2027-06-18": "Juneteenth (observed)", "2027-07-05": "Independence Day (observed)", "2027-09-06": "Labor Day",
-    "2027-11-25": "Thanksgiving", "2027-12-24": "Christmas (observed)",
-}
+def us_holidays(year: int) -> dict:
+    """NYSE/NASDAQ full-day closures for `year`, from the exchanges' standing rules.
+    One-off closures (e.g. a national day of mourning) can't be predicted."""
+    from datetime import date, timedelta
+
+    def nth(month, weekday, n):          # n-th weekday of month (n=-1: last)
+        if n > 0:
+            d = date(year, month, 1)
+            d += timedelta((weekday - d.weekday()) % 7)
+            return d + timedelta(weeks=n - 1)
+        d = date(year, month + 1, 1) - timedelta(1) if month < 12 else date(year, 12, 31)
+        return d - timedelta((d.weekday() - weekday) % 7)
+
+    def observed(d):                     # Saturday -> Friday, Sunday -> Monday
+        return d - timedelta(1) if d.weekday() == 5 else d + timedelta(1) if d.weekday() == 6 else d
+
+    def easter():                        # Anonymous Gregorian algorithm
+        a, b, c = year % 19, year // 100, year % 100
+        d, e = b // 4, b % 4
+        g = (8 * b + 13) // 25
+        h = (19 * a + b - d - g + 15) % 30
+        i, k = c // 4, c % 4
+        l = (32 + 2 * e + 2 * i - h - k) % 7
+        m = (a + 11 * h + 22 * l) // 451
+        month = (h + l - 7 * m + 114) // 31
+        return date(year, month, (h + l - 7 * m + 114) % 31 + 1)
+
+    out = {}
+    ny = date(year, 1, 1)
+    if ny.weekday() != 5:                # NYSE does not close the Friday before a Saturday New Year
+        out[observed(ny)] = "New Year's Day"
+    out[nth(1, 0, 3)] = "Martin Luther King Jr. Day"
+    out[nth(2, 0, 3)] = "Presidents' Day"
+    out[easter() - timedelta(2)] = "Good Friday"
+    out[nth(5, 0, -1)] = "Memorial Day"
+    if year >= 2022:
+        out[observed(date(year, 6, 19))] = "Juneteenth"
+    out[observed(date(year, 7, 4))] = "Independence Day"
+    out[nth(9, 0, 1)] = "Labor Day"
+    out[nth(11, 3, 4)] = "Thanksgiving"
+    out[observed(date(year, 12, 25))] = "Christmas"
+    return {d.isoformat(): n for d, n in sorted(out.items())}
 
 
 def nse_session():
@@ -363,7 +395,9 @@ def nse_session():
 
 
 def holidays(prev: dict) -> dict:
-    out = {"US": [{"date": d, "name": n} for d, n in sorted(US_HOLIDAYS.items())], "NSE": prev.get("NSE", [])}
+    yr = datetime.now().year
+    us = {**us_holidays(yr - 1), **us_holidays(yr), **us_holidays(yr + 1)}
+    out = {"US": [{"date": d, "name": n} for d, n in sorted(us.items())], "NSE": prev.get("NSE", [])}
     try:
         j = nse_session().get("https://www.nseindia.com/api/holiday-master?type=trading", timeout=20).json()
         out["NSE"] = [{"date": pd.to_datetime(h["tradingDate"], format="%d-%b-%Y").strftime("%Y-%m-%d"),
