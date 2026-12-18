@@ -48,6 +48,7 @@ def fetch_fundamentals(ticker: str, use_cache: bool = True) -> dict:
             "market_cap":     info.get("marketCap"),
             "sector":         info.get("sector"),
             "industry":       info.get("industry"),
+            "longName":       info.get("longName"),
         }
         os.makedirs(FUND_CACHE_DIR, exist_ok=True)
         with open(path, "w") as f:

@@ -20,10 +20,10 @@
       "Golden cross recently (bullish)",
       "MACD: MACD above signal (bullish), histogram falling"
     ],
-    "outcome": "open",
-    "outcome_date": null,
-    "outcome_price": null,
-    "actual_return_pct": null
+    "outcome": "stop_hit",
+    "outcome_date": "2026-08-10 09:15:00+05:30",
+    "outcome_price": 1359.6,
+    "actual_return_pct": -6.23
   },
   {
     "id": "INFY.NS_2026-04-16_intraday",
@@ -46,10 +46,10 @@
       "Golden cross recently (bullish)",
       "MACD: MACD above signal (bullish), histogram falling"
     ],
-    "outcome": "open",
-    "outcome_date": null,
-    "outcome_price": null,
-    "actual_return_pct": null
+    "outcome": "stop_hit",
+    "outcome_date": "2026-08-10 09:15:00+05:30",
+    "outcome_price": 1188.2,
+    "actual_return_pct": -8.95
   },
   {
     "id": "INDUSINDBK.NS_2026-04-16_intraday",
@@ -72,10 +72,10 @@
       "Golden cross recently (bullish)",
       "RSI=67.5 (approaching overbought)"
     ],
-    "outcome": "open",
-    "outcome_date": null,
-    "outcome_price": null,
-    "actual_return_pct": null
+    "outcome": "target_hit",
+    "outcome_date": "2026-08-10 09:15:00+05:30",
+    "outcome_price": 1015.5,
+    "actual_return_pct": 20.89
   },
   {
     "id": "BAJAJFINSV.NS_2026-04-16_intraday",
@@ -98,10 +98,10 @@
       "Golden cross recently (bullish)",
       "Stoch=92 (overbought)"
     ],
-    "outcome": "open",
-    "outcome_date": null,
-    "outcome_price": null,
-    "actual_return_pct": null
+    "outcome": "target_hit",
+    "outcome_date": "2026-08-10 09:15:00+05:30",
+    "outcome_price": 1997.5,
+    "actual_return_pct": 9.27
   },
   {
     "id": "BPCL.NS_2026-04-16_intraday",
@@ -124,9 +124,9 @@
       "Golden cross recently (bullish)",
       "Stoch=97 (overbought)"
     ],
-    "outcome": "open",
-    "outcome_date": null,
-    "outcome_price": null,
-    "actual_return_pct": null
+    "outcome": "target_hit",
+    "outcome_date": "2026-08-10 09:15:00+05:30",
+    "outcome_price": 317.2,
+    "actual_return_pct": 2.06
   }
 ]

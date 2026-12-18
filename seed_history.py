@@ -137,10 +137,13 @@ def analyse_date(date_str: str, mode: str, index: str, top: int) -> list[dict]:
         except Exception:
             pass
 
+    from config import ENTRY_MIN_SCORE
     ranked = rank_stocks(scored)
 
     picks = []
     for r in ranked[:top]:
+        if r["score"] < ENTRY_MIN_SCORE:   # enforce minimum quality threshold
+            break                          # ranked desc — no point checking further
         entry  = r.get("entry", 0)
         stop   = r.get("stop",  0)
         target = r.get("target", 0)

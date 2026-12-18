@@ -8,7 +8,7 @@ No lookahead bias on indicator values.
 
 import numpy as np
 import pandas as pd
-from config import ATR_MULTIPLIER_STOP, ATR_MULTIPLIER_TARGET
+from config import ATR_MULTIPLIER_STOP, ATR_MULTIPLIER_TARGET, ATR_TARGET_BY_REGIME
 from indicators import add_all_indicators, add_backtest_columns, add_relative_strength
 from scorer import score_row
 
@@ -37,17 +37,33 @@ def backtest(df: pd.DataFrame, weights: dict,
     if len(df) < max_hold_days + 20:
         return empty
 
-    scores = df.apply(lambda row: score_row(row, weights), axis=1).values
-    closes = df["Close"].values
-    highs  = df["High"].values
-    lows   = df["Low"].values
-    atrs   = df["atr"].values
-    dates  = df.index.tolist()
+    scores    = df.apply(lambda row: score_row(row, weights), axis=1).values
+    closes    = df["Close"].values
+    highs     = df["High"].values
+    lows      = df["Low"].values
+    atrs      = df["atr"].values
+    dates     = df.index.tolist()
+    ma_above  = df["ma_above"].values   if "ma_above"  in df.columns else np.ones(len(df), dtype=bool)
+    ma_short  = df["ma_short"].values   if "ma_short"  in df.columns else closes
+    regimes   = df["regime"].values     if "regime"    in df.columns else np.full(len(df), "neutral")
 
     trades = []
     i = 0
     while i < len(df) - 1:
         if scores[i] >= buy_threshold:
+            # ── Directional gate ──────────────────────────────────────────────
+            # Only enter when the stock is in a confirmed price uptrend:
+            #   20-day MA above 50-day MA (golden cross territory) AND
+            #   price above the 20-day MA (not just a brief touch of the MA)
+            # Buying in a downtrend is the primary cause of stop-outs.
+            if not bool(ma_above[i]):
+                i += 1
+                continue
+            if closes[i] < ma_short[i]:
+                i += 1
+                continue
+            # ─────────────────────────────────────────────────────────────────
+
             entry_price = float(closes[i])
             entry_atr   = float(atrs[i])
 
@@ -55,8 +71,10 @@ def backtest(df: pd.DataFrame, weights: dict,
                 i += 1
                 continue
 
-            stop   = entry_price - ATR_MULTIPLIER_STOP   * entry_atr
-            target = entry_price + ATR_MULTIPLIER_TARGET * entry_atr
+            regime      = str(regimes[i])
+            target_mult = ATR_TARGET_BY_REGIME.get(regime, ATR_MULTIPLIER_TARGET)
+            stop        = entry_price - ATR_MULTIPLIER_STOP * entry_atr
+            target      = entry_price + target_mult         * entry_atr
 
             exit_price  = None
             exit_reason = "max_hold"

@@ -16,8 +16,15 @@ A fully algorithmic, terminal-based tool for analysing NSE-listed Indian stocks.
 | **Signal confluence filter** | `--strict` flag: only shows stocks where MACD bullish + Golden cross + RSI<65 + Score≥70 all agree |
 | **Fundamental scoring** | P/E, P/B, Revenue Growth, Debt/Equity, Profit Margin blended at 20% |
 | **Built-in backtester** | Walk-forward, no lookahead bias; exits at ATR stop/target or max 10 days — Sharpe + drawdown |
-| **Prediction tracker** | Record today's picks, evaluate later whether stop or target was hit |
-| **Smart caching** | OHLCV cached for 4h, fundamentals for 24h — fast repeated runs |
+| **Falling knife guard** | RSI/BB oversold signals are penalised when the 50-day MA is declining and price is below it — prevents buying into downtrends |
+| **Prediction tracker** | Record today's picks, evaluate later whether stop or target was hit (bar-by-bar, not spot price) |
+| **Web dashboard** | Local browser UI — runs both modes every 15 min, tracks outcomes, shows accuracy stats |
+| **Dashboard Backtest tab** | Bar-by-bar audit of every stored prediction — verified win rate, days-to-exit, sector and score-band breakdown |
+| **Historical seeder** | `seed_history.py` populates the dashboard with the last N trading days of picks for immediate accuracy measurement |
+| **Historical date mode** | `--date YYYY-MM-DD` replays what the tool would have picked on any past date |
+| **Live LTP** | Entry/stop/target recalculated from real-time NSE price during market hours |
+| **Day Low column** | Today's intraday low shown alongside entry price for context |
+| **Smart caching** | Daily OHLCV cached for 24h, intraday for 4h, fundamentals for 24h — fast repeated runs |
 | **Commodity ETFs** | Gold & Silver ETFs traded on NSE — same scoring and trade levels as stocks |
 | **Full NSE universe** | Analyses ~2,100 NSE equities, NIFTY 50, or commodity ETFs (your choice) |
 | **Rich terminal UI** | Colour-coded tables, score bars, sector summaries |
@@ -81,6 +88,10 @@ pip install -r requirements.txt
 ```bash
 # NIFTY 50, general analysis, top 20 results
 python3 main.py general --index nifty50 --top 20
+
+# Historical mode — replay picks for a past date
+python3 main.py general --index nifty50 --date 2025-04-10
+python3 main.py intraday --index nifty50 --date 2025-04-10
 
 # All NIFTY 50, no limit on results
 python3 main.py general --index nifty50
@@ -182,6 +193,18 @@ python3 predict.py evaluate --file intraday_preds.json
 
 **Recommended:** Use `--interval 15m` for intraday trading. Signals update every 15 minutes instead of every hour — by the time you act, the signal is still valid.
 
+### First-time setup (run once to populate accuracy data)
+
+```bash
+source venv/bin/activate
+
+# Seed the last 20 trading days so the dashboard Backtest tab has real data
+python3 seed_history.py
+
+# Start the dashboard server, then open dashboard.html → Backtest tab
+python3 dashboard_server.py
+```
+
 ### Typical daily workflow
 
 ```bash
@@ -252,6 +275,7 @@ python3 main.py <mode> [options]
 | `--no-market-filter` | flag | Skip the NIFTY 50 uptrend check — useful in sideways or recovering markets |
 | `--strict` | flag | Only show stocks meeting ALL 4 confluence conditions (strongest signals) |
 | `--interval` | `5m` / `15m` / `30m` / `1h` | Candle size for intraday mode (default: `1h`). Smaller = fresher signals, tighter stops |
+| `--date YYYY-MM-DD` | date string | Replay analysis for a past date — shows what picks would have been on that day |
 
 **Examples**
 
@@ -284,7 +308,8 @@ python3 main.py general --index commodities --sector Gold --no-market-filter
 | Column | Meaning |
 |---|---|
 | Score | 0-100 composite buy probability (≥70 strong, 55-69 watch, <55 avoid) |
-| Entry ₹ | Current close price — suggested entry |
+| Day Low ₹ | Today's intraday low (live during market hours) |
+| Entry ₹ | Live NSE price during market hours; last close otherwise — suggested entry |
 | Stop ₹ | Stop-loss level (entry − 1.5 × ATR) |
 | Target ₹ | Take-profit level — multiplier varies by regime: Trending 3.5×ATR, Neutral 2.5×ATR, Ranging 2.0×ATR |
 | Risk % | % distance from entry to stop (varies per stock's ATR) |
@@ -300,6 +325,7 @@ python3 main.py general --index commodities --sector Gold --no-market-filter
 
 | Column | Meaning |
 |---|---|
+| Day Low ₹ | Today's intraday low |
 | Stoch | Stochastic %K — oversold <20 (green), overbought >80 (red) |
 | VWAP | Whether price is above or below the session VWAP |
 
@@ -345,6 +371,51 @@ General picks use **daily** candles. Intraday picks use **1h** candles for finer
 Results include overall win rate, per-mode win rate, and a sector breakdown of closed trades.
 
 **Predictions are stored as JSON** — open in any editor or import into Excel/Sheets.
+
+---
+
+### `seed_history.py` — Historical Prediction Seeder
+
+Runs the full analysis pipeline on the last N trading days and loads the results into `dashboard_data.json`. Use this to populate the dashboard's **Backtest tab** with real historical data so you can immediately measure prediction accuracy without waiting weeks for live predictions to settle.
+
+```
+python3 seed_history.py [options]
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `--days N` | `20` | Number of trading days to seed |
+| `--top N` | `15` | Top N picks per day per mode |
+| `--mode` | `both` | `general`, `intraday`, or `both` |
+| `--index` | `nifty50` | Stock universe |
+
+**Examples**
+
+```bash
+# Seed the last 20 trading days (both modes) — recommended first run
+python3 seed_history.py
+
+# Seed 30 days, general mode only
+python3 seed_history.py --days 30 --mode general
+
+# After seeding: restart the dashboard server and open the Backtest tab
+python3 dashboard_server.py
+```
+
+> Seeding 20 days takes ~5–10 minutes (data is cached after the first fetch).
+> Picks with R:R < 1.0 are automatically excluded from the seed.
+
+**After seeding — reading the Backtest tab**
+
+| Metric | What it tells you |
+|---|---|
+| Win rate | % of settled predictions that hit target before stop |
+| Avg days to target | How long winning trades typically take |
+| Avg days to stop | How quickly losing trades fail |
+| Score ≥ 70 win rate | Whether high-conviction picks outperform medium ones |
+| Sector accuracy | Which sectors the model reads best |
+
+A win rate consistently above **45%** at the default R:R (neutral ~1.7×) indicates the strategy is profitable in expectation.
 
 ---
 
@@ -412,25 +483,30 @@ Each stock is scored 0-100. The composite score is a weighted sum of five sub-si
 
 **Fundamentals blend (general mode)** — when fundamental data is available, the technical score is scaled to 80% and fundamental score (P/E, P/B, revenue growth, debt/equity, profit margin) contributes the remaining 20%.
 
+**Falling knife guard (general mode)** — after all sub-scores are computed, if the 50-day MA is lower than it was 10 trading days ago **and** price is below the 50-day MA, the RSI and Bollinger Band sub-scores are pulled 35% toward neutral (50). This prevents oversold readings in a confirmed downtrend from inflating the composite score. Affected picks will show `⚠ MA50 declining` in the Key Signals column.
+
 ---
 
 ## Project Structure
 
 ```
 stocks/
-├── main.py           # Entry point — argument parsing, orchestration
-├── predict.py        # Prediction recorder and evaluator
-├── config.py         # Tickers, weights, periods, ATR multipliers
-├── data_fetcher.py   # OHLCV fetch (NSEPython → yfinance fallback) + disk cache
-├── universe.py       # Downloads full NSE equity list (~2,100 tickers)
-├── indicators.py     # RSI, MACD, BB, MA, ATR, Stochastic, VWAP, ADX
-├── regime.py         # Market regime detection and weight adjustment
-├── scorer.py         # Per-stock scoring and ranking logic
-├── fundamentals.py   # P/E, P/B, growth, debt fetching and scoring
-├── backtester.py     # Walk-forward backtest engine (no lookahead bias)
-├── display.py        # Rich terminal tables and summary panels
-├── requirements.txt  # Python dependencies
-└── predictions.json  # Created automatically when you run predict.py record
+├── main.py              # Entry point — argument parsing, orchestration
+├── predict.py           # Prediction recorder and evaluator (bar-by-bar)
+├── seed_history.py      # Seeds dashboard with last N days of historical picks
+├── dashboard_server.py  # Local HTTP server + scheduler for the web dashboard
+├── dashboard.html       # Web dashboard UI (open in browser)
+├── config.py            # Tickers, weights, periods, ATR multipliers
+├── data_fetcher.py      # OHLCV fetch (NSEPython → yfinance fallback) + disk cache
+├── universe.py          # Downloads full NSE equity list (~2,100 tickers)
+├── indicators.py        # RSI, MACD, BB, MA, ATR, Stochastic, VWAP, ADX
+├── regime.py            # Market regime detection and weight adjustment
+├── scorer.py            # Per-stock scoring, falling knife guard, ranking
+├── fundamentals.py      # P/E, P/B, growth, debt fetching and scoring
+├── backtester.py        # Walk-forward backtest engine (no lookahead bias)
+├── display.py           # Rich terminal tables and summary panels
+├── requirements.txt     # Python dependencies
+└── predictions.json     # Created automatically when you run predict.py record
 ```
 
 ---

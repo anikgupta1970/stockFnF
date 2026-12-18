@@ -191,6 +191,18 @@ def add_backtest_columns(df: pd.DataFrame) -> pd.DataFrame:
         (df["Close"] - df["bb_lower"])
         / (df["bb_upper"] - df["bb_lower"]).replace(0, float("nan"))
     )
+    # ADX for trend-strength gate
+    if "adx" not in df.columns:
+        adx_ind = ta.trend.ADXIndicator(
+            high=df["High"], low=df["Low"], close=df["Close"], window=14
+        )
+        df["adx"] = adx_ind.adx()
+    # Regime label for regime-aware target selection
+    if "regime" not in df.columns:
+        df["regime"] = np.where(
+            df["adx"] > 25, "trending",
+            np.where(df["adx"] < 20, "ranging", "neutral")
+        )
     return df
 
 

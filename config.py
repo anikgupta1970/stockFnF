@@ -113,4 +113,14 @@ SWING_WEIGHTS = {
 }
 
 ATR_MULTIPLIER_STOP   = 1.5   # stop loss  = entry - 1.5 × ATR
-ATR_MULTIPLIER_TARGET = 2.5   # target     = entry + 2.5 × ATR
+ATR_MULTIPLIER_TARGET = 2.5   # target     = entry + 2.5 × ATR (neutral default)
+
+# Per-regime target multipliers (trending gets more room, ranging less)
+ATR_TARGET_BY_REGIME = {
+    "trending": 3.5,
+    "neutral":  2.5,
+    "ranging":  2.0,
+}
+
+# Entry quality gates
+ENTRY_MIN_SCORE = 65    # composite score floor (used by seed_history and predict)
