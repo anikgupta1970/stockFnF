@@ -3,7 +3,7 @@ name: Publish Kalysta Pulse to www.kalysta.in
 on:
   schedule:
     # GitHub may start scheduled runs several minutes late, especially at busy times.
-    - cron: "*/5 3-10 * * 1-5"              # NSE: 08:30–16:25 IST (pre-open to after close)
+    - cron: "*/30 3-10 * * 1-5"             # NSE hours: full refresh (news, IPOs, funds); prices come from nearlive.yml every 2-3 min
     - cron: "*/5 13-20 * * 1-5"             # US: 09:30–16:00 ET in both EDT and EST
     - cron: "*/15 0-2,11-12,21-23 * * 1-5"  # weekday off-hours: global indices, FX, crypto
     - cron: "*/15 * * * 0,6"                # weekends: crypto, news

@@ -19,7 +19,8 @@ Output (all under --out):
   data/mf.json, data/mfhist.json            AMFI mutual fund NAVs and returns
 
 Usage:
-  python3 build_viewer.py --out site
+  python3 build_viewer.py --out site            # full build
+  python3 build_viewer.py --out site --quick    # prices only (near-live mode)
 """
 
 from __future__ import annotations
@@ -84,13 +85,16 @@ def fetch_nifty100():
 
 
 def fetch_nasdaq100():
-    r = requests.get("https://en.wikipedia.org/wiki/Nasdaq-100", headers={"User-Agent": UA}, timeout=20)
+    """[(ticker, company, industry)] from Wikipedia's NASDAQ-100 constituents list."""
+    r = requests.get("https://en.wikipedia.org/wiki/List_of_NASDAQ-100_companies",
+                     headers={"User-Agent": UA}, timeout=20)
     r.raise_for_status()
-    tables = pd.read_html(pd.io.common.StringIO(r.text))
-    for t in tables:
-        cols = {c.lower(): c for c in t.columns.astype(str)}
+    for t in pd.read_html(pd.io.common.StringIO(r.text)):
+        cols = {str(c).lower().split("[")[0].strip(): c for c in t.columns}
         if "ticker" in cols and len(t) >= 90:
-            return [str(x).strip() for x in t[cols["ticker"]]]
+            ind = next((cols[k] for k in cols if "industry" in k or "sector" in k), None)
+            return [(str(row[cols["ticker"]]).strip(), str(row[cols.get("company", cols["ticker"])]).strip(),
+                     str(row[ind]).strip() if ind is not None else "") for _, row in t.iterrows()]
     raise ValueError("NASDAQ-100 table not found")
 
 
@@ -98,11 +102,12 @@ def load_universe(out: Path, today: str) -> dict:
     """Constituents, refreshed once a day; keeps the last good list if a fetch fails."""
     path = out / "data" / "universe.json"
     old = json.loads(path.read_text()) if path.exists() else {}
-    if old.get("date") == today:
+    if old.get("date") == today and old.get("usLive") and old.get("inLive"):
         return old
-    uni = {"date": today, "IN": old.get("IN"), "US": old.get("US")}
+    uni = {"date": today, "IN": old.get("IN"), "US": old.get("US"), "inLive": False, "usLive": False}
     try:
         uni["IN"] = fetch_nifty100()
+        uni["inLive"] = True
     except Exception as e:
         print(f"  NIFTY 100 list fetch failed ({e}); using previous/fallback")
     if not uni["IN"]:
@@ -110,13 +115,13 @@ def load_universe(out: Path, today: str) -> dict:
         uni["IN"] = [{"sym": t, "code": t[:-3], "name": t[:-3], "sector": SECTOR_MAP.get(t, "Other"),
                       "mkt": "IN"} for t in NIFTY_50_TICKERS]
     try:
-        us = fetch_nasdaq100()
+        uni["US"] = [{"sym": t.replace(".", "-"), "code": t, "name": n, "sector": ind, "mkt": "US"}
+                     for t, n, ind in fetch_nasdaq100()]
+        uni["usLive"] = True
     except Exception as e:
         print(f"  NASDAQ-100 list fetch failed ({e}); using previous/fallback")
-        us = [x["code"] for x in (uni["US"] or [])] or NASDAQ100_FALLBACK
-    prev = {x["code"]: x for x in (uni["US"] or [])}
-    uni["US"] = [prev.get(s, {"sym": s.replace(".", "-"), "code": s, "name": s, "sector": "", "mkt": "US"})
-                 for s in us]
+        if not uni["US"]:
+            uni["US"] = [{"sym": t, "code": t, "name": t, "sector": "", "mkt": "US"} for t in NASDAQ100_FALLBACK]
     return uni
 
 
@@ -548,7 +553,11 @@ def write_json(path: Path, obj):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="site")
+    ap.add_argument("--quick", action="store_true",
+                    help="prices only (near-live mode): reuse fundamentals, news, funds, crypto and "
+                         "holidays as published; refresh IPOs at most every 15 minutes")
     args = ap.parse_args()
+    q = args.quick
     out = Path(args.out)
     t0 = time.time()
     now_ist = datetime.now(timezone.utc).astimezone(
@@ -570,7 +579,7 @@ def main():
     # Fundamentals once a day
     fpath = out / "data" / "fundamentals.json"
     fund = json.loads(fpath.read_text()) if fpath.exists() else {}
-    if fund.get("_date") != today:
+    if fund.get("_date") != today and not (q and fund):
         fresh = fundamentals([x["sym"] for x in stocks])
         if len(fresh) > len(stocks) * 0.5:
             fund = dict(fresh, _date=today)
@@ -581,7 +590,7 @@ def main():
     npath = out / "data" / "news.json"
     news = json.loads(npath.read_text()) if npath.exists() else {}
     hour = now_ist.strftime("%Y-%m-%dT%H")
-    if news.get("_hour") != hour:
+    if news.get("_hour") != hour and not (q and news):
         names = {s: (v or {}).get("name") for s, v in fund.items() if not s.startswith("_")}
         fresh = all_news([x for x in instruments if x["kind"] == "stock"], names)
         if sum(1 for v in fresh.values() if v) > len(fresh) * 0.3:
@@ -592,19 +601,20 @@ def main():
     # Holidays once a day
     hpath = out / "data" / "holidays.json"
     hol = json.loads(hpath.read_text()) if hpath.exists() else {}
-    if hol.get("_date") != today or not hol.get("NSE"):
+    if (hol.get("_date") != today or not hol.get("NSE")) and not (q and hol):
         hol = dict(holidays(hol), _date=today)
     write_json(hpath, hol)
 
     try:
-        write_json(out / "data" / "crypto.json", crypto())
+        if not (q and (out / "data" / "crypto.json").exists()):  # browsers fetch crypto live anyway
+            write_json(out / "data" / "crypto.json", crypto())
     except Exception as e:
         print(f"  crypto fetch failed: {e}")
 
     # Mutual funds: NAVs publish once a day in the evening; check hourly
     mpath, mhpath = out / "data" / "mf.json", out / "data" / "mfhist.json"
     mf = json.loads(mpath.read_text()) if mpath.exists() else {}
-    if mf.get("_hour") != hour:
+    if mf.get("_hour") != hour and not (q and mf):
         try:
             prev_hist = json.loads(mhpath.read_text()) if mhpath.exists() else {}
             mf, hist = mutual_funds(prev_hist)
@@ -618,8 +628,14 @@ def main():
 
     ipath = out / "data" / "ipos.json"
     try:
+        old = json.loads(ipath.read_text()) if ipath.exists() else {}
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(old["asOf"])).total_seconds() if old.get("asOf") else 1e9
+        if q and age < 900:
+            raise StopIteration
         write_json(ipath, nse_ipos())
         print(f"IPOs refreshed ({time.time() - t0:.0f}s)")
+    except StopIteration:
+        pass
     except Exception as e:  # NSE can refuse non-Indian IPs; keep the last good copy
         print(f"  IPO fetch failed: {e}")
 
@@ -639,7 +655,7 @@ def main():
         f = fund.get(x["sym"]) or {}
         row = {"sym": x["sym"], "code": x["code"], "mkt": x["mkt"], "kind": x["kind"],
                "name": f.get("name") or x["name"],
-               "sector": (x["sector"] if x["mkt"] == "IN" else None) or f.get("sector") or x["sector"] or "",
+               "sector": x["sector"] or f.get("sector") or "",
                "industry": f.get("industry"), "mcap": f.get("mcap"), "pe": rnd(f.get("pe")),
                "pb": rnd(f.get("pb")), "div": rnd(f.get("div")), "beta": rnd(f.get("beta")),
                "currency": "INR" if x["mkt"] == "IN" else ("USD" if x["mkt"] == "US" else f.get("currency")),
