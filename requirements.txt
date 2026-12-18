@@ -8,3 +8,4 @@ requests>=2.31.0
 nsepython>=2.0
 feedparser>=6.0.0
 vaderSentiment>=3.3.2
+lxml>=5.0

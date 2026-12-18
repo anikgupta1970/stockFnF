@@ -1,41 +1,35 @@
-name: Publish dashboard to www.kalysta.in
+name: Publish Kalysta market viewer to www.kalysta.in
 
 on:
   schedule:
-    # NSE hours 09:15–15:30 IST = 03:45–10:00 UTC, Mon–Fri. GitHub may start runs a few minutes late.
-    - cron: "45 3 * * 1-5"
-    - cron: "*/15 4-9 * * 1-5"
-    - cron: "0,30 10 * * 1-5"   # 15:30 close + 16:00 IST to settle outcomes
+    # GitHub may start scheduled runs several minutes late, especially at busy times.
+    - cron: "*/5 3-10 * * 1-5"              # NSE: 08:30–16:25 IST (pre-open to after close)
+    - cron: "*/5 13-20 * * 1-5"             # US: 09:30–16:00 ET in both EDT and EST
+    - cron: "*/15 0-2,11-12,21-23 * * 1-5"  # weekday off-hours: global indices, FX, crypto
+    - cron: "*/15 * * * 0,6"                # weekends: crypto, news
   workflow_dispatch:
-    inputs:
-      run_analysis:
-        description: "Run the analysis (untick to only rebuild the page)"
-        type: boolean
-        default: true
 
 concurrency:
-  group: dashboard
+  group: pages
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: write    # monthly keep-alive commit
+  pages: write
+  id-token: write
 
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
     env:
       TZ: Asia/Kolkata
-      COLUMNS: "250"          # rich tables must be wide enough for dashboard_server's parser
       PYTHONWARNINGS: ignore
     steps:
       - uses: actions/checkout@v4
-
-      - name: Check out the published site (holds prediction history)
-        uses: actions/checkout@v4
-        with:
-          ref: gh-pages
-          path: site
 
       - uses: actions/setup-python@v5
         with:
@@ -44,20 +38,34 @@ jobs:
 
       - run: pip install -r requirements.txt
 
-      - name: Run analysis and build site
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.run_analysis }}" = "false" ]; then
-            python build_site.py --out site --no-run
-          else
-            python build_site.py --out site
-          fi
+      - id: pages
+        uses: actions/configure-pages@v5
 
-      - name: Publish to gh-pages
-        working-directory: site
+      - name: Restore slow-changing data from the live site
         run: |
-          git config user.name  "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          # Keep gh-pages as a single commit so the branch does not grow every 15 minutes.
-          git commit --amend -q -m "Dashboard update $(date '+%Y-%m-%d %H:%M IST')"
-          git push -f -q origin HEAD:gh-pages
+          mkdir -p site/data
+          for f in universe fundamentals news holidays mf mfhist ipos crypto; do
+            curl -sfL --max-time 60 -o "site/data/$f.json" "${{ steps.pages.outputs.base_url }}/data/$f.json" \
+              && echo "restored $f" || rm -f "site/data/$f.json"
+          done
+
+      - name: Build site
+        run: python build_viewer.py --out site
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+      # GitHub disables scheduled workflows in repos with no activity for 60 days.
+      - name: Keep the schedule alive (first run of each month)
+        if: github.event_name == 'schedule'
+        run: |
+          if [ "$(date -u +%d%H)" = "0100" ] && [ "$(date -u +%M)" -lt 15 ]; then
+            git config user.name  "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "Keep scheduled publishing active"
+            git push
+          fi

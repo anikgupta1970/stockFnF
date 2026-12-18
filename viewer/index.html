@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kalysta Markets — Indian &amp; US market data</title>
+<meta name="description" content="Live-updating market data for NSE and NASDAQ: indices, heatmaps, screener, movers, sector rotation, IPOs and stock charts.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Syne:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#/overview">Kalysta<span>Markets</span></a>
+  <div class="status" id="marketStatus"></div>
+  <div class="search">
+    <input id="search" type="search" placeholder="Search stock or index…" autocomplete="off" spellcheck="false">
+    <div class="search-results" id="searchResults"></div>
+  </div>
+  <div class="seg" id="mktSeg" role="group" aria-label="Market">
+    <button data-mkt="IN">India</button><button data-mkt="US">US</button><button data-mkt="ALL">All</button>
+  </div>
+  <div class="fresh" id="fresh" title="When this data was last published">—</div>
+</header>
+
+<div class="announce" id="announce" role="status" aria-live="polite"></div>
+
+<div class="tape" id="tape"><div class="tape-inner" id="tapeInner"></div></div>
+
+<nav class="tabs" id="tabs">
+  <a href="#/overview">Overview</a>
+  <a href="#/heatmap">Heatmap</a>
+  <a href="#/screener">Screener</a>
+  <a href="#/movers">Movers</a>
+  <a href="#/sectors">Sectors</a>
+  <a href="#/ipos">IPOs</a>
+  <a href="#/funds">Mutual funds</a>
+  <a href="#/crypto">Crypto</a>
+  <a href="#/compare">Compare</a>
+  <a href="#/watchlist">Watchlist</a>
+</nav>
+
+<main id="view" class="wrap"><div class="loading">Loading market data…</div></main>
+
+<footer class="wrap foot">
+  <p><strong>Market data, not advice.</strong> Kalysta Markets republishes publicly available market data
+  (Yahoo Finance, NSE, AMFI, CoinGecko, Google News) for information only. Prices may be delayed by 15 minutes or more and can be
+  incomplete or wrong. Nothing here is a recommendation to buy, sell or hold any security, and the publisher is
+  not a SEBI-registered investment adviser or research analyst. Check prices with your broker before trading.</p>
+  <p class="muted">Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a>.
+  Stock data updates about every 5 minutes during NSE and US market hours and every 15 minutes otherwise; crypto prices refresh in your browser every 30 seconds; mutual fund NAVs are published by AMFI once a day.</p>
+</footer>
+
+<div id="tip" class="tip" role="tooltip"></div>
+<div id="toast" class="toast"></div>
+<script src="vendor/lightweight-charts.standalone.production.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
