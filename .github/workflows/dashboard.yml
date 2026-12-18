@@ -1,13 +1,13 @@
 name: Publish Kalysta Pulse to www.kalysta.in
 
 on:
-  schedule:
-    # GitHub may start scheduled runs several minutes late, especially at busy times.
-    - cron: "*/30 3-10 * * 1-5"             # NSE hours: full refresh (news, IPOs, funds); prices come from nearlive.yml every 2-3 min
-    - cron: "*/5 13-20 * * 1-5"             # US: 09:30–16:00 ET in both EDT and EST
-    - cron: "*/15 0-2,11-12,21-23 * * 1-5"  # weekday off-hours: global indices, FX, crypto
-    - cron: "*/15 * * * 0,6"                # weekends: crypto, news
+  # Started by ticker.yml on a fixed cadence (GitHub's own cron timer is unreliable).
   workflow_dispatch:
+    inputs:
+      quick:
+        description: "Prices only (skip news, fundamentals, funds, crypto)"
+        type: boolean
+        default: false
 
 concurrency:
   group: pages
@@ -50,7 +50,7 @@ jobs:
           done
 
       - name: Build site
-        run: python build_viewer.py --out site
+        run: python build_viewer.py --out site ${{ inputs.quick && '--quick' || '' }}
 
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -69,11 +69,11 @@ jobs:
         if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
 
-      # GitHub disables scheduled workflows in repos with no activity for 60 days.
-      - name: Keep the schedule alive (first run of each month)
-        if: github.event_name == 'schedule'
+      # GitHub disables the backup cron in repos with no commits for 60 days.
+      - name: Keep the repository active (commit if quiet for 30 days)
+        if: ${{ !inputs.quick }}
         run: |
-          if [ "$(date -u +%d%H)" = "0100" ] && [ "$(date -u +%M)" -lt 15 ]; then
+          if [ $(( $(date +%s) - $(git log -1 --format=%ct) )) -gt 2592000 ]; then
             git config user.name  "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git commit --allow-empty -m "Keep scheduled publishing active"

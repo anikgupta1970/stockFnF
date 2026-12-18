@@ -1,0 +1,72 @@
+name: Kalysta Pulse ticker
+
+# Starts each publish of www.kalysta.in itself, instead of relying on GitHub's
+# cron timer (which is best-effort and can start runs late or skip them).
+# One run lasts ~5h40m, then starts its own successor; the cron below only
+# restarts the chain if it ever breaks. Cadence:
+#   NSE hours (09:10–15:40 IST, trading days): prices every 2.5 min, full refresh every 30 min
+#   US hours (09:25–16:10 ET, weekdays):        full refresh every 5 min
+#   any other time:                             full refresh every 15 min
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17,47 * * * *"   # backup only: restarts the chain if it stopped
+
+concurrency:
+  group: ticker
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Start publishes on a fixed cadence
+        run: |
+          cat > plan.py <<'PY'
+          import json, sys, urllib.request
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          now = datetime.now(ZoneInfo("Asia/Kolkata"))
+          et = now.astimezone(ZoneInfo("America/New_York"))
+          try:
+              hol = json.load(urllib.request.urlopen("https://www.kalysta.in/data/holidays.json", timeout=20))
+              nse_hol = {h["date"] for h in hol.get("NSE", [])}
+          except Exception:
+              nse_hol = set()
+          hm, ehm = now.hour * 60 + now.minute, et.hour * 60 + et.minute
+          if now.weekday() < 5 and now.strftime("%Y-%m-%d") not in nse_hol and 9*60+10 <= hm <= 15*60+40:
+              print("nse 150")
+          elif et.weekday() < 5 and 9*60+25 <= ehm <= 16*60+10:
+              print("full 300")
+          else:
+              print("full 900")
+          PY
+          start=$(date +%s); last_full=0
+          while [ $(( $(date +%s) - start )) -lt $(( 340 * 60 )) ]; do
+            read -r mode gap < <(python3 plan.py)
+            quick=false
+            if [ "$mode" = nse ] && [ $(( $(date +%s) - last_full )) -lt 1800 ]; then quick=true; fi
+            busy=$(gh run list -R "$REPO" -w dashboard.yml -L 5 --json status -q '[.[] | select(.status != "completed")] | length' || echo 1)
+            if [ "$busy" = 0 ]; then
+              if gh workflow run dashboard.yml -R "$REPO" -f quick=$quick; then
+                echo "$(TZ=Asia/Kolkata date +%H:%M) IST: started publish (quick=$quick), next in ${gap}s"
+                [ "$quick" = false ] && last_full=$(date +%s)
+              fi
+              sleep "$gap"
+            else
+              echo "$(TZ=Asia/Kolkata date +%H:%M) IST: previous publish still running, retry in 30s"
+              sleep 30
+            fi
+          done
+
+      - name: Start the next ticker run
+        if: always()
+        run: gh workflow run ticker.yml -R "$REPO"
