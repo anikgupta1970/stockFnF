@@ -495,14 +495,15 @@ VIEWS.screener = async (arg) => {
 // ════════════════════════════════════════════════════════════════════════════
 // Movers
 // ════════════════════════════════════════════════════════════════════════════
-VIEWS.movers = async () => {
+VIEWS.movers = async (arg) => {
   const k = sessionStorage.getItem('mv-k') || 'chg1d';
   const v = $('#view'), list = stocks().filter(r => r[k] != null);
   const by = (f, d = -1) => [...list].filter(r => f(r) != null).sort((a, b) => (f(a) - f(b)) * d);
   const card = (title, rows, valFn, note) => `<div class="panel"><div class="panel-head"><h3>${title}</h3>${note ? `<span class="muted" style="font-size:11px">${note}</span>` : ''}</div>
     <table class="t compact"><tbody>${rows.slice(0, 10).map(r => `<tr data-sym="${esc(r.sym)}"><td class="l">${symCell(r)}</td><td>${price(r)}</td><td>${valFn(r)}</td></tr>`).join('') || '<tr><td class="muted">None right now</td></tr>'}</tbody></table></div>`;
   const pl = PERIODS.find(p => p[0] === k)[1];
-  v.innerHTML = `<div class="toolbar"><span class="muted">Period</span><div class="seg" id="mvP">${PERIODS.map(([kk, l]) => `<button data-k="${kk}" class="${kk === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+  v.innerHTML = `<div class="panel section" id="cr"></div>
+    <div class="toolbar"><span class="muted">Period</span><div class="seg" id="mvP">${PERIODS.map(([kk, l]) => `<button data-k="${kk}" class="${kk === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
     <div class="grid g-3">
       ${card(`Top gainers · ${pl}`, by(r => r[k]), r => pctTxt(r[k]))}
       ${card(`Top losers · ${pl}`, by(r => r[k], 1), r => pctTxt(r[k]))}
@@ -514,9 +515,85 @@ VIEWS.movers = async () => {
       ${card('Gap down today', by(r => r.gap, 1).filter(r => r.gap < -0.5), r => pctTxt(r.gap) + ' <span class="muted">gap</span>')}
       ${card('Most volatile (ATR %)', by(r => r.atrPct), r => num(r.atrPct, 2) + '%')}
     </div>`;
-  $('#mvP').onclick = e => { const b = e.target.closest('button'); if (b) { sessionStorage.setItem('mv-k', b.dataset.k); VIEWS.movers(); } };
+  $('#mvP').onclick = e => { const b = e.target.closest('button'); if (b) { sessionStorage.setItem('mv-k', b.dataset.k); VIEWS.movers(arg); } };
   wireRows(v);
+  customRange($('#cr'), arg);
 };
+
+// ── Custom-range gainers & losers (any two dates in the last 2 years) ─────────
+async function customRange(box, arg) {
+  box.innerHTML = '<div class="muted">Loading price history…</div>';
+  const H = S.closes || (S.closes = await getJSON('data/closes.json').catch(() => null));
+  if (!H?.dates?.length) { box.innerHTML = '<div class="muted">Custom range is unavailable right now.</div>'; return; }
+  const D = H.dates, first = D[0], last = D[D.length - 1];
+  const iso = d => d.toISOString().slice(0, 10);
+  const minus = days => iso(new Date(Date.parse(last) - days * 864e5));
+  const PRE = [['1W', () => minus(7)], ['2W', () => minus(14)], ['1M', () => minus(30)], ['3M', () => minus(91)], ['6M', () => minus(182)],
+    ['YTD', () => last.slice(0, 4) + '-01-01'], ['1Y', () => minus(365)], ['2Y', () => first]];
+  const m = (arg || '').match(/^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/);
+  const saved = JSON.parse(sessionStorage.getItem('cr') || 'null');
+  let from = m ? m[1] : saved?.from || minus(30), to = m ? m[2] : saved?.to || last, n = +(saved?.n || 15);
+  box.innerHTML = `<div class="panel-head"><h3>Top gainers &amp; losers · custom range</h3>
+      <span class="muted" style="font-size:11px">Closing price on (or before) the start date vs closing price on (or before) the end date. Data from ${first}.</span></div>
+    <div class="toolbar">
+      <label class="muted">From <input type="date" class="btn" id="crF" min="${first}" max="${last}"></label>
+      <label class="muted">To <input type="date" class="btn" id="crT" min="${first}" max="${last}"></label>
+      <div class="chips" id="crP">${PRE.map(([l]) => `<button class="btn" data-p="${l}">${l}</button>`).join('')}</div>
+      <select id="crN">${[10, 15, 25, 50, 100].map(x => `<option value="${x}">Top ${x}</option>`).join('')}</select>
+      <button class="btn" id="crShare" title="Copy a link to this range">Copy link</button>
+      <button class="btn" id="crCsv">Download CSV</button>
+    </div>
+    <div class="muted" id="crInfo" style="font-size:11px;margin-bottom:8px"></div>
+    <div class="grid g-2"><div><h3 style="margin-bottom:6px">Top gainers</h3><div class="tbl-wrap" id="crG"></div></div>
+      <div><h3 style="margin-bottom:6px">Top losers</h3><div class="tbl-wrap" id="crL"></div></div></div>`;
+  const at = (arr, date) => { // index and value of the last close on or before `date`
+    let i = D.length - 1; while (i >= 0 && D[i] > date) i--;
+    while (i >= 0 && arr[i] == null) i--;
+    return i >= 0 ? [i, arr[i]] : [-1, null];
+  };
+  let results = [];
+  const run = () => {
+    if (from > to) [from, to] = [to, from];
+    $('#crF').value = from; $('#crT').value = to; $('#crN').value = n;
+    sessionStorage.setItem('cr', JSON.stringify({ from, to, n }));
+    history.replaceState(null, '', `#/movers/${from}..${to}`);
+    $$('#crP button').forEach(b => b.classList.toggle('on', PRE.find(p => p[0] === b.dataset.p)[1]() === from && to === last));
+    results = [];
+    for (const r of stocks()) {
+      const arr = H.c[r.sym]; if (!arr) continue;
+      const [i0, p0] = at(arr, from), [i1, p1] = at(arr, to);
+      if (p0 == null || p1 == null || i1 <= i0) continue;
+      let hi = -Infinity, lo = Infinity;
+      for (let j = i0; j <= i1; j++) if (arr[j] != null) { hi = Math.max(hi, arr[j]); lo = Math.min(lo, arr[j]); }
+      results.push({ ...r, d0: D[i0], d1: D[i1], p0, p1, rchg: (p1 / p0 - 1) * 100, rhi: hi, rlo: lo, rdd: (p1 / hi - 1) * 100 });
+    }
+    const up = results.filter(x => x.rchg > 0).length;
+    const avg = results.length ? results.reduce((a, x) => a + x.rchg, 0) / results.length : 0;
+    $('#crInfo').innerHTML = `${results.length} stocks · ${up} up, ${results.length - up} down · average ${pctTxt(avg)} · ${from} → ${to}`;
+    const cols = [
+      { k: 'code', h: 'Stock', l: 1, f: symCell },
+      { k: 'p0', h: 'Start', title: 'Close on the start date (or the trading day before)', f: x => `${price(x, x.p0)}<span class="sub">${x.d0}</span>` },
+      { k: 'p1', h: 'End', f: x => `${price(x, x.p1)}<span class="sub">${x.d1}</span>` },
+      { k: 'rchg', h: 'Change', f: x => pctTxt(x.rchg) },
+      { k: 'rdd', h: 'From high', title: 'End close vs the highest close in the range', f: x => `${pctTxt(x.rdd, 1)}<span class="sub">high ${price(x, x.rhi)}</span>` },
+    ];
+    table($('#crG'), cols, [...results].sort((a, b) => b.rchg - a.rchg).slice(0, n), { sort: 'rchg' });
+    table($('#crL'), cols, [...results].sort((a, b) => a.rchg - b.rchg).slice(0, n), { sort: 'rchg', asc: true });
+  };
+  $('#crF').onchange = e => { from = e.target.value || from; run(); };
+  $('#crT').onchange = e => { to = e.target.value || to; run(); };
+  $('#crN').onchange = e => { n = +e.target.value; run(); };
+  $('#crP').onclick = e => { const b = e.target.closest('button'); if (b) { from = PRE.find(p => p[0] === b.dataset.p)[1](); to = last; run(); } };
+  $('#crShare').onclick = () => navigator.clipboard?.writeText(location.href).then(() => toast('Link copied'), () => toast(location.href));
+  $('#crCsv').onclick = () => {
+    const lines = ['Symbol,Name,Sector,Start date,Start close,End date,End close,Change %']
+      .concat([...results].sort((a, b) => b.rchg - a.rchg).map(x => [x.code, x.name, x.sector, x.d0, x.p0, x.d1, x.p1, x.rchg.toFixed(2)].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')));
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
+    a.download = `kalysta-pulse-movers-${S.mkt}-${from}-to-${to}.csv`; a.click();
+  };
+  run();
+}
 
 // ════════════════════════════════════════════════════════════════════════════
 // Sectors (rotation table: equal-weight average return per sector and period)

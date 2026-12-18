@@ -10,6 +10,7 @@ Output (all under --out):
   index.html, app.js, app.css, vendor/      the single-page viewer (copied from viewer/)
   data/snapshot.json                        every instrument with its metrics
   data/h/<SYMBOL>.json                      2y daily + 5d 5-minute OHLCV for one instrument
+  data/closes.json                          2y daily closes for all instruments (custom-range movers)
   data/fundamentals.json                    refreshed once a day (IST)
   data/news.json                            refreshed once an hour
   data/universe.json                        index constituents, refreshed once a day
@@ -663,6 +664,19 @@ def main():
         rows.append(row)
         write_json(hdir / f"{x['sym'].replace('^', '_').replace('=', '_')}.json",
                    {"d": ohlcv_rows(d, False), "i": ohlcv_rows(i, True) if i is not None else []})
+
+    # Daily closes for every instrument on one date axis (custom-range movers in the browser)
+    series = {x["sym"]: daily[x["sym"]]["Close"] for x in instruments if x["sym"] in daily}
+    dates = sorted({pd.Timestamp(t).strftime("%Y-%m-%d") for s_ in series.values() for t in s_.index})
+    pos = {d: i for i, d in enumerate(dates)}
+    closes = {}
+    for sym, s_ in series.items():
+        arr = [None] * len(dates)
+        for t, v in s_.items():
+            if not pd.isna(v):
+                arr[pos[pd.Timestamp(t).strftime("%Y-%m-%d")]] = round(float(v), 2)
+        closes[sym] = arr
+    write_json(out / "data" / "closes.json", {"dates": dates, "c": closes})
 
     write_json(out / "data" / "snapshot.json",
                {"built": datetime.now(timezone.utc).isoformat(), "rows": rows})

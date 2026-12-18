@@ -77,7 +77,8 @@ h3 { font: 600 12px 'Syne', sans-serif; color: var(--muted); text-transform: upp
 .grid { display: grid; gap: 14px; }
 .g-cards { grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); }
 .g-2 { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
-.g-3 { grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); }
+.g-3 { grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); }
+.panel .t .sub { max-width: 170px; }
 .section { margin-bottom: 22px; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
 .loading, .empty { padding: 50px; text-align: center; color: var(--muted); }
