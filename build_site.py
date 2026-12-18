@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Build the static, read-only dashboard for GitHub Pages (stocks.kalysta.in).
+Build the static, read-only dashboard for GitHub Pages (www.kalysta.in).
 
 Does one scheduler cycle of dashboard_server.py (general + intraday runs,
 price updates), then writes the same JSON the local server's API returns:
@@ -117,7 +117,7 @@ def main():
 
     write_json(hist, data)
     shutil.copy(ROOT / "dashboard.html", out / "index.html")
-    (out / "CNAME").write_text("stocks.kalysta.in\n")
+    (out / "CNAME").write_text("www.kalysta.in\n")
     (out / ".nojekyll").touch()
 
     counts = {m: len(data.get(m, {}).get("runs", [])[-1:][0]["stocks"]) if data.get(m, {}).get("runs") else 0

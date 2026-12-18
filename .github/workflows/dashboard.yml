@@ -1,4 +1,4 @@
-name: Publish dashboard to stocks.kalysta.in
+name: Publish dashboard to www.kalysta.in
 
 on:
   schedule:
