@@ -465,6 +465,14 @@
 
 <script>
 const API = 'http://localhost:8765';
+// Off localhost (e.g. www.kalysta.in) the page is a read-only snapshot built by
+// build_site.py on a schedule: read static JSON and hide the server controls.
+const STATIC_SITE = !['localhost', '127.0.0.1', ''].includes(location.hostname);
+const statusUrl   = m => STATIC_SITE ? `api/status-${m}.json?t=${Date.now()}` : `${API}/api/status?mode=${m}`;
+const backtestUrl = () => STATIC_SITE ? `api/backtest.json?t=${Date.now()}` : `${API}/api/backtest`;
+if (STATIC_SITE) document.addEventListener('DOMContentLoaded', () => {
+  document.querySelectorAll('.btn.both, #btnRunNow, button[onclick="clearData()"]').forEach(b => b.style.display = 'none');
+});
 let currentMode = 'general';
 let nextRefreshIn = 30;
 let countdownTimer = null;
@@ -641,13 +649,13 @@ function renderTimeline(runs) {
 
 async function refresh() {
   try {
-    const res = await fetch(`${API}/api/status?mode=${currentMode}`, {signal: AbortSignal.timeout(5000)});
+    const res = await fetch(statusUrl(currentMode), {signal: AbortSignal.timeout(15000)});
     if (!res.ok) throw new Error('bad');
     const data = await res.json();
 
     document.getElementById('serverBanner').classList.remove('visible');
     document.getElementById('statusDot').classList.remove('red');
-    document.getElementById('statusText').textContent = 'Live · ' + currentMode;
+    document.getElementById('statusText').textContent = (STATIC_SITE ? 'Updated every 15 min · ' : 'Live · ') + currentMode;
 
     document.getElementById('statRuns').textContent = data.total_runs || 0;
     document.getElementById('statLastRun').textContent = timeAgo(data.last_updated);
@@ -671,11 +679,11 @@ async function refresh() {
     nextRefreshIn = 30;
   } catch {
     document.getElementById('statusDot').classList.add('red');
-    document.getElementById('statusText').textContent = 'Server offline';
-    document.getElementById('serverBanner').classList.add('visible');
+    document.getElementById('statusText').textContent = STATIC_SITE ? 'Data unavailable' : 'Server offline';
+    if (!STATIC_SITE) document.getElementById('serverBanner').classList.add('visible');
     document.getElementById('latestStocks').innerHTML = `
       <div class="empty-state"><div class="big">🔌</div>
-      <p>Cannot reach server.<br>Run: <code>python3 dashboard_server.py</code></p></div>`;
+      <p>${STATIC_SITE ? 'No data published yet. Check back after the next market-hours update.' : 'Cannot reach server.<br>Run: <code>python3 dashboard_server.py</code>'}</p></div>`;
   }
 }
 
@@ -833,7 +841,7 @@ async function loadBacktest() {
   document.getElementById('btTableWrap').innerHTML =
     '<div class="loading"><div class="spinner"></div><br>Fetching price history & evaluating…<br><span style="font-size:10px;color:var(--muted)">This may take 20–60s depending on number of predictions</span></div>';
   try {
-    const res = await fetch(`${API}/api/backtest`, { signal: AbortSignal.timeout(120000) });
+    const res = await fetch(backtestUrl(), { signal: AbortSignal.timeout(120000) });
     if (!res.ok) throw new Error('bad response');
     const data = await res.json();
     _btRecords = data.records || [];
