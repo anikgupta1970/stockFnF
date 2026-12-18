@@ -173,8 +173,74 @@ details.cols label { font-size: 12px; display: flex; gap: 6px; align-items: cent
 .foot p + p { margin-top: 6px; }
 .foot strong { color: var(--text); }
 
+/* Grid children may shrink below their content (stops wide tables pushing panels off-screen) */
+.grid > * { min-width: 0; }
+
+/* ── Phones and small tablets ─────────────────────────────────────────────── */
 @media (max-width: 720px) {
+  body { font-size: 12px; }
+  .wrap { padding: 12px; }
+  h2 { font-size: 14px; }
+
+  /* Header: brand + freshness on one row, search + market switch on the next; not sticky */
+  .topbar { position: static; gap: 8px 10px; padding: 10px 12px; }
+  .topbar .status { display: none; }            /* the announcement line covers market status */
+  .brand { font-size: 17px; }
+  .fresh { margin-left: auto; order: 1; }
+  .search { order: 2; flex: 1 1 100%; max-width: none; min-width: 0; }
+  .topbar > .seg { order: 3; }
+  .seg button { padding: 6px 10px; }
+
+  /* Announcements: one swipeable line instead of a tall block */
+  .announce { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; padding: 7px 12px; gap: 18px;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .announce::-webkit-scrollbar { display: none; }
+
+  /* Tabs stay reachable while scrolling */
+  .tabs { position: sticky; top: 0; z-index: 20; background: rgba(8,12,16,.96); backdrop-filter: blur(8px); padding: 0 6px; }
+  .tabs a { padding: 10px 10px; font-size: 12px; }
+  .tape a { margin: 0 12px; font-size: 11px; }
+
+  /* Cards: two per row, compact */
+  .g-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .card { padding: 9px 10px; border-radius: 8px; }
+  .card .name { font-size: 10px; gap: 4px; }
+  .card .name span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .px { font-size: 16px; }
+  .card .chg { font-size: 11px; }
+  .card svg { height: 26px; }
   .g-2, .g-3 { grid-template-columns: 1fr; }
-  .fresh { margin-left: 0; }
-  .chart-box { height: 340px; }
+  .panel { padding: 12px; border-radius: 8px; }
+
+  /* Toolbars and filter chips: one swipeable row instead of many wrapped lines */
+  .toolbar { gap: 8px; }
+  .toolbar > .seg, .toolbar > .chips { max-width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+  .chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+  .chips .btn, .seg button { white-space: nowrap; flex: none; }
+  .toolbar input.btn, .toolbar select { flex: 1 1 140px; min-width: 0; width: auto !important; }
+  .inp { flex: 1 1 70px; width: auto; }
+  details.cols .menu { grid-template-columns: 1fr; right: auto; left: 0; max-height: 60vh; overflow: auto; }
+
+  /* Tables: keep the name column pinned while swiping sideways */
+  .tbl-wrap { border-radius: 8px; }
+  .t th, .t td { padding: 7px 8px; }
+  .t th:first-child, .t td:first-child { position: sticky; left: 0; z-index: 2; background: var(--surface);
+    box-shadow: 1px 0 0 var(--border); max-width: 150px; }
+  .t th:first-child { z-index: 3; background: var(--surface2); }
+  .t tbody tr:hover td:first-child { background: var(--surface2); }
+  .t .sub { max-width: 130px; }
+  .panel .t .sub { max-width: 120px; }
+
+  /* Stock / fund / coin pages */
+  .stock-head { gap: 8px 16px; }
+  .stock-head h1 { font-size: 17px; }
+  .stock-head .px { font-size: 24px; }
+  .chart-box { height: 320px; }
+  .chart-legend { font-size: 10px; }
+
+  /* Heatmap a little shorter so the controls stay in view */
+  .tm { height: 64vh; min-height: 380px; }
+  .tm .sec-l { font-size: 9px; }
+
+  .foot { font-size: 10px; }
 }

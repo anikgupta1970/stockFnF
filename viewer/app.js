@@ -572,9 +572,9 @@ async function customRange(box, arg) {
     $('#crInfo').innerHTML = `${results.length} stocks · ${up} up, ${results.length - up} down · average ${pctTxt(avg)} · ${from} → ${to}`;
     const cols = [
       { k: 'code', h: 'Stock', l: 1, f: symCell },
+      { k: 'rchg', h: 'Change', f: x => pctTxt(x.rchg) },
       { k: 'p0', h: 'Start', title: 'Close on the start date (or the trading day before)', f: x => `${price(x, x.p0)}<span class="sub">${x.d0}</span>` },
       { k: 'p1', h: 'End', f: x => `${price(x, x.p1)}<span class="sub">${x.d1}</span>` },
-      { k: 'rchg', h: 'Change', f: x => pctTxt(x.rchg) },
       { k: 'rdd', h: 'From high', title: 'End close vs the highest close in the range', f: x => `${pctTxt(x.rdd, 1)}<span class="sub">high ${price(x, x.rhi)}</span>` },
     ];
     table($('#crG'), cols, [...results].sort((a, b) => b.rchg - a.rchg).slice(0, n), { sort: 'rchg' });
