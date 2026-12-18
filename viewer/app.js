@@ -1067,20 +1067,42 @@ VIEWS.fund = async (code) => {
 };
 
 // ── Search ────────────────────────────────────────────────────────────────────
-function searchBox(input, box, onPick) {
+// opts.all: also search crypto coins and mutual funds (main search box only)
+function searchBox(input, box, onPick, opts = {}) {
   let sel = 0, res = [];
+  const score = (code, name, q) => { const c = (code || '').toLowerCase(), n = (name || '').toLowerCase();
+    return c === q ? 0 : c.startsWith(q) ? 1 : n.startsWith(q) ? 2 : n.split(/[\s\-&(]+/).some(w => w.startsWith(q)) ? 3 : c.includes(q) || n.includes(q) ? 4 : 9; };
+  const top = (list, key, n) => list.map(x => [key(x), x]).filter(x => x[0] < 9).sort((a, b) => a[0] - b[0]).slice(0, n).map(x => x[1]);
   const render = () => {
     const q = input.value.trim().toLowerCase();
     if (!q) { box.classList.remove('open'); return; }
-    const score = r => { const c = r.code.toLowerCase(), n = (r.name || '').toLowerCase(); return c === q ? 0 : c.startsWith(q) ? 1 : n.startsWith(q) ? 2 : c.includes(q) || n.includes(q) ? 3 : 9; };
-    res = S.rows.map(r => [score(r), r]).filter(x => x[0] < 9).sort((a, b) => a[0] - b[0] || (mcapUSD(b[1]) || 0) - (mcapUSD(a[1]) || 0)).slice(0, 10).map(x => x[1]);
+    const mk = (r, sc) => ({ sc, big: mcapUSD(r) || 0, type: r.kind === 'index' ? (r.mkt === 'MACRO' ? 'Market' : 'Index') : r.mkt === 'IN' ? 'NSE' : r.mkt === 'US' ? 'NASDAQ' : 'Market', code: r.code, name: r.name, chg: r.chg1d, r,
+      go: () => onPick(r) });
+    const stocksRes = S.rows.map(r => [score(r.code, r.name, q), r]).filter(x => x[0] < 9)
+      .sort((a, b) => a[0] - b[0] || (mcapUSD(b[1]) || 0) - (mcapUSD(a[1]) || 0)).slice(0, opts.all ? 7 : 10).map(x => mk(x[1], x[0]));
+    res = stocksRes;
+    if (opts.all) {
+      const coins = top(S.crypto?.coins || [], c => score(c.sym, c.name, q), 4).map(c => ({ sc: score(c.sym, c.name, q), big: c.mcap || 0, type: 'Crypto', code: c.sym, name: c.name, chg: c.chg1d,
+        go: () => location.hash = '#/coin/' + encodeURIComponent(c.id) }));
+      const funds = q.length < 3 ? [] : top(S.mf?.funds || [], f => { const sc = score('', f.name, q); return sc < 9 && f.plan === 'Direct' ? sc : 9; }, 4)
+        .map(f => ({ sc: score('', f.name, q) + 0.5, big: 0, type: 'Fund', code: f.amc, name: f.name.replace(/\s*-\s*(Direct|Regular) Plan.*$/i, ''), chg: f.chg1d,
+          go: () => location.hash = '#/fund/' + f.code }));
+      // one list ranked by match quality (exact symbol first), then size
+      res = [...stocksRes, ...coins, ...funds].sort((a, b) => a.sc - b.sc || b.big - a.big).slice(0, 12);
+    }
     sel = 0;
-    box.innerHTML = res.map((r, i) => `<a href="#" data-i="${i}" class="${i === sel ? 'sel' : ''}"><span><span class="sym">${esc(r.code)}</span> <span class="muted">${esc(r.name)}</span></span><span>${pctTxt(r.chg1d)}</span></a>`).join('') || '<div class="muted" style="padding:8px 12px">No match</div>';
+    box.innerHTML = res.map((x, i) => `<a href="#" data-i="${i}" class="${i === sel ? 'sel' : ''}"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${opts.all ? `<span class="pill" style="margin-right:6px">${x.type}</span>` : ''}<span class="sym">${esc(x.code)}</span> <span class="muted">${esc(x.name)}</span></span><span style="flex:none">${pctTxt(x.chg)}</span></a>`).join('')
+      || `<div class="muted" style="padding:8px 12px">No match${opts.all && (!S.crypto || !S.mf) ? ' yet — still loading coins and funds' : ''}</div>`;
     box.classList.add('open');
     $$('a', box).forEach(a => a.onmousedown = e => { e.preventDefault(); pick(res[+a.dataset.i]); });
   };
-  const pick = r => { if (!r) return; input.value = ''; box.classList.remove('open'); onPick(r); };
+  const pick = x => { if (!x) return; input.value = ''; box.classList.remove('open'); x.go(); };
   input.oninput = render;
+  input.onfocus = () => { // load coins and funds the first time someone searches
+    if (!opts.all) return;
+    if (!S.crypto) loadCrypto().then(() => input.value && render());
+    if (!S.mf) getJSON('data/mf.json').then(d => { S.mf = S.mf || d; if (input.value) render(); }).catch(() => { });
+  };
   input.onkeydown = e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, Math.min(res.length - 1, sel + (e.key === 'ArrowDown' ? 1 : -1))); $$('a', box).forEach((a, i) => a.classList.toggle('sel', i === sel)); }
     else if (e.key === 'Enter') pick(res[sel]);
@@ -1088,7 +1110,7 @@ function searchBox(input, box, onPick) {
   };
   input.onblur = () => setTimeout(() => box.classList.remove('open'), 150);
 }
-searchBox($('#search'), $('#searchResults'), r => location.hash = '#/stock/' + encodeURIComponent(r.sym));
+searchBox($('#search'), $('#searchResults'), r => location.hash = '#/stock/' + encodeURIComponent(r.sym), { all: true });
 addEventListener('keydown', e => { if (e.key === '/' && document.activeElement.tagName !== 'INPUT') { e.preventDefault(); $('#search').focus(); } });
 
 // ── Boot & live refresh ───────────────────────────────────────────────────────
