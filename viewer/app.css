@@ -244,3 +244,5 @@ details.cols label { font-size: 12px; display: flex; gap: 6px; align-items: cent
 
   .foot { font-size: 10px; }
 }
+
+.foot .forsale { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; color: var(--text); }
