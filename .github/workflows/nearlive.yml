@@ -96,7 +96,18 @@ jobs:
           path: site
           name: pages-${{ matrix.slot }}
 
-      - if: steps.gate.outputs.run == 'true'
+      - id: deploy
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+        with:
+          artifact_name: pages-${{ matrix.slot }}
+
+      # Retry once: GitHub's artifact service sometimes reports a fresh upload as missing.
+      - if: steps.deploy.outcome == 'failure'
+        run: sleep 30
+
+      - if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
         with:
           artifact_name: pages-${{ matrix.slot }}
