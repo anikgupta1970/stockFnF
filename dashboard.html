@@ -282,6 +282,22 @@
   .search-clear.visible { display: block; }
   .match-count { font-size: 10px; color: var(--muted); white-space: nowrap; }
   mark { background: rgba(88,166,255,0.25); color: var(--accent); border-radius: 2px; padding: 0 1px; }
+
+  /* Market recap (shown when NSE is closed) */
+  .recap { display: none; margin-bottom: 20px; }
+  .recap.visible { display: block; }
+  .recap-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; padding: 16px; }
+  .recap-card { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
+  .recap-card h4 { font-family: 'Syne', sans-serif; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: baseline; }
+  .recap-big { font-family: 'Syne', sans-serif; font-size: 22px; font-weight: 700; }
+  .recap-row { display: flex; justify-content: space-between; padding: 3px 0; font-size: 11px; border-bottom: 1px solid var(--border); }
+  .recap-row:last-child { border-bottom: none; }
+  .recap-row .muted { color: var(--muted); }
+  .up { color: var(--green); } .down { color: var(--red); }
+  .sec-bar { display: grid; grid-template-columns: 90px 1fr 54px; align-items: center; gap: 8px; font-size: 11px; padding: 3px 0; }
+  .sec-track { position: relative; height: 8px; background: var(--surface3); border-radius: 4px; }
+  .sec-track span { position: absolute; top: 0; height: 100%; border-radius: 4px; }
+  .sec-track::after { content: ''; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--muted); opacity: .5; }
 </style>
 </head>
 <body>
@@ -306,6 +322,15 @@
     <p>Start the backend: open a terminal in <code>stockFnF-main</code> and run:<br>
     <code>python3 dashboard_server.py</code><br>
     Then refresh this page.</p>
+  </div>
+
+  <!-- Market recap: shown outside NSE hours on the published site -->
+  <div class="panel recap" id="marketRecap">
+    <div class="panel-header">
+      <span class="panel-title">Market closed · last 7 trading days</span>
+      <span class="panel-badge" id="recapAsOf">—</span>
+    </div>
+    <div class="recap-grid" id="recapGrid"></div>
   </div>
 
   <!-- Mode tabs -->
@@ -713,6 +738,57 @@ async function clearData() {
     refresh();
   } catch { toast('Server not reachable'); }
 }
+
+// ── Market recap (outside NSE hours, published site only) ───────────────────
+function nseOpenNow() {
+  const ist = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+  const day = ist.getDay(), mins = ist.getHours() * 60 + ist.getMinutes();
+  return day >= 1 && day <= 5 && mins >= 555 && mins < 930;   // 09:15–15:30
+}
+const pctTxt = v => `<span class="${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '+' : ''}${v.toFixed(2)}%</span>`;
+function sparkline(rows) {
+  const vals = rows.map(r => r.close), w = 260, h = 56, pad = 4;
+  const lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
+  const pts = vals.map((v, i) => `${(pad + i * (w - 2 * pad) / Math.max(1, vals.length - 1)).toFixed(1)},${(h - pad - (v - lo) / span * (h - 2 * pad)).toFixed(1)}`);
+  const col = vals[vals.length - 1] >= vals[0] ? 'var(--green)' : 'var(--red)';
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none" style="margin:6px 0">
+    <polyline points="${pts.join(' ')}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/>
+    ${pts.map(p => `<circle cx="${p.split(',')[0]}" cy="${p.split(',')[1]}" r="2.5" fill="${col}"/>`).join('')}</svg>`;
+}
+async function loadMarketRecap() {
+  const box = document.getElementById('marketRecap');
+  if (!STATIC_SITE || nseOpenNow()) { box.classList.remove('visible'); return; }
+  try {
+    const res = await fetch(`api/market-7d.json?t=${Date.now()}`, { signal: AbortSignal.timeout(15000) });
+    if (!res.ok) throw new Error();
+    const m = await res.json();
+    const fmtD = d => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+    const idxCards = (m.indices || []).map(ix => `
+      <div class="recap-card">
+        <h4><span>${ix.name}</span><span>${m.days}-day ${pctTxt(ix.chg_pct)}</span></h4>
+        <div class="recap-big">${ix.rows[ix.rows.length - 1].close.toLocaleString('en-IN')}</div>
+        ${sparkline(ix.rows)}
+        ${[...ix.rows].reverse().map(r => `<div class="recap-row"><span class="muted">${fmtD(r.date)}</span><span>${r.close.toLocaleString('en-IN')}</span>${pctTxt(r.chg_pct)}</div>`).join('')}
+      </div>`).join('');
+    const movers = (title, list) => `
+      <div class="recap-card"><h4><span>${title}</span><span>NIFTY 50 · ${m.days}d</span></h4>
+        ${list.map(x => `<div class="recap-row"><span>${x.ticker} <span class="muted">${x.sector}</span></span><span class="muted">₹${x.close.toLocaleString('en-IN')}</span>${pctTxt(x.chg_pct)}</div>`).join('')}
+      </div>`;
+    const maxAbs = Math.max(1, ...(m.sectors || []).map(x => Math.abs(x.chg_pct)));
+    const sectors = `
+      <div class="recap-card"><h4><span>Sectors</span><span>avg of NIFTY 50 stocks · ${m.days}d</span></h4>
+        ${(m.sectors || []).map(x => {
+          const w = Math.abs(x.chg_pct) / maxAbs * 50, left = x.chg_pct >= 0 ? 50 : 50 - w;
+          return `<div class="sec-bar"><span>${x.sector}</span><div class="sec-track"><span style="left:${left}%;width:${w}%;background:${x.chg_pct >= 0 ? 'var(--green)' : 'var(--red)'}"></span></div>${pctTxt(x.chg_pct)}</div>`;
+        }).join('')}
+      </div>`;
+    document.getElementById('recapGrid').innerHTML = idxCards + movers('Top gainers', m.gainers || []) + movers('Top losers', m.losers || []) + sectors;
+    document.getElementById('recapAsOf').textContent = 'as of ' + fmtTime(m.as_of);
+    box.classList.add('visible');
+  } catch { box.classList.remove('visible'); }
+}
+loadMarketRecap();
+setInterval(loadMarketRecap, 5 * 60 * 1000);
 
 // Countdown
 clearInterval(countdownTimer);

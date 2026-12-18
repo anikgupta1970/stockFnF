@@ -9,6 +9,7 @@ price updates), then writes the same JSON the local server's API returns:
   <out>/api/status-general.json    == /api/status?mode=general
   <out>/api/status-intraday.json   == /api/status?mode=intraday
   <out>/api/backtest.json          == /api/backtest
+  <out>/api/market-7d.json         NIFTY/Bank NIFTY + NIFTY 50 movers, last 7 sessions
   <out>/data/dashboard_data.json   full history, read back on the next run
 
 Usage:
@@ -31,6 +32,49 @@ def write_json(path: Path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
         json.dump(obj, f, default=str, separators=(",", ":"))
+
+
+def market_summary(days: int = 7) -> dict:
+    """NIFTY / Bank NIFTY closes plus NIFTY 50 gainers, losers and sectors over the last `days` sessions."""
+    import yfinance as yf
+    from config import NIFTY_50_TICKERS, SECTOR_MAP
+
+    def closes(tickers):
+        df = yf.download(tickers, period="1mo", interval="1d", progress=False,
+                         auto_adjust=True, threads=True)["Close"]
+        return df.dropna(how="all").tail(days + 1)
+
+    out = {"as_of": datetime.now().isoformat(), "days": days, "indices": []}
+    idx = closes(["^NSEI", "^NSEBANK"])
+    for sym, name in (("^NSEI", "NIFTY 50"), ("^NSEBANK", "Bank NIFTY")):
+        s = idx[sym].dropna()
+        if len(s) < 2:
+            continue
+        rows = [{"date": d.strftime("%Y-%m-%d"), "close": round(float(c), 2),
+                 "chg_pct": round(float(c / p - 1) * 100, 2)}
+                for d, c, p in zip(s.index[1:], s.values[1:], s.values[:-1])]
+        out["indices"].append({"name": name, "rows": rows,
+                               "chg_pct": round(float(s.iloc[-1] / s.iloc[0] - 1) * 100, 2)})
+
+    stk = closes(list(NIFTY_50_TICKERS))
+    moves = []
+    for t in stk.columns:
+        s = stk[t].dropna()
+        if len(s) >= 2:
+            moves.append({"ticker": t.replace(".NS", ""), "sector": SECTOR_MAP.get(t, "Other"),
+                          "close": round(float(s.iloc[-1]), 2),
+                          "chg_pct": round(float(s.iloc[-1] / s.iloc[0] - 1) * 100, 2)})
+    moves.sort(key=lambda m: m["chg_pct"], reverse=True)
+    out["gainers"] = moves[:5]
+    out["losers"] = moves[-5:][::-1]
+
+    buckets = {}
+    for m in moves:
+        buckets.setdefault(m["sector"], []).append(m["chg_pct"])
+    out["sectors"] = sorted(
+        ({"sector": k, "chg_pct": round(sum(v) / len(v), 2), "count": len(v)} for k, v in buckets.items()),
+        key=lambda x: x["chg_pct"], reverse=True)
+    return out
 
 
 def main():
@@ -65,6 +109,11 @@ def main():
         write_json(out / "api" / "backtest.json", ds.run_backtest(data))
     except Exception as e:
         print(f"  backtest failed: {e}")
+
+    try:
+        write_json(out / "api" / "market-7d.json", market_summary())
+    except Exception as e:
+        print(f"  market summary failed: {e}")
 
     write_json(hist, data)
     shutil.copy(ROOT / "dashboard.html", out / "index.html")
